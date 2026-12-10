@@ -97,11 +97,11 @@ async function unlock(key){
   const zip=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(16,28)},aes,buf.slice(28));
   return JSON.parse(await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).text())}
 function offerUnlock(msg){const a=document.createElement('button');a.className='back';a.style.marginTop='8px';a.textContent=msg||'Unlock';
-  a.addEventListener('click',()=>{const k=prompt('Map key');if(k){store.set(k.trim());location.reload()}});$('.src').append(document.createElement('br'),a)}
+  a.addEventListener('click',()=>{const k=prompt('4-digit PIN');if(k){store.set(k.trim());location.reload()}});$('.src').append(document.createElement('br'),a)}
 function boot(){H=window.HCM;
-  const m=location.hash.match(/key=([\w-]+)/);if(m){store.set(m[1]);history.replaceState(null,'',location.pathname+location.search)}
+  const m=location.hash.match(/(?:pin|key)=([\w-]+)/);if(m){store.set(m[1]);history.replaceState(null,'',location.pathname+location.search)}
   const key=store.get();if(!key)return offerUnlock();
-  unlock(key).then(start).catch(err=>{console.error(err);store.del();offerUnlock('Key did not work. Try again')})}
+  unlock(key).then(start).catch(err=>{console.error(err);store.del();offerUnlock('Wrong PIN. Try again')})}
 if(window.HCM)boot();else window.addEventListener('hcm-ready',boot,{once:true});
 
 // ---------- notes sync: encrypted with the map key, stored in a private (secret) GitHub Gist you own ----------
@@ -110,9 +110,9 @@ const Sync={file:'hcm-notes.enc',t:null,busy:false,last:0,msg:'',
   setGid(v){try{localStorage.setItem('hcm-gist',v)}catch(e){}},
   api(path,opt){return fetch('https://api.github.com'+path,Object.assign({},opt,{headers:{Authorization:'Bearer '+this.tok(),Accept:'application/vnd.github+json','Content-Type':'application/json'}})).then(r=>{if(!r.ok)throw new Error('GitHub said '+r.status);return r.json()})},
   async enc(obj){const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-    const k=await aesKey(store.get(),salt,100000,['encrypt']);const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(obj)));
+    const k=await aesKey(P.sk||store.get(),salt,100000,['encrypt']);const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(obj)));
     return b64(salt)+'.'+b64(iv)+'.'+b64(ct)},
-  async dec(txt){const [s,i,c]=txt.trim().split('.').map(unb64);const k=await aesKey(store.get(),s,100000,['decrypt']);
+  async dec(txt){const [s,i,c]=txt.trim().split('.').map(unb64);const k=await aesKey(P.sk||store.get(),s,100000,['decrypt']);
     return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:i},k,c)))},
   async find(){if(this.gid())return this.gid();
     for(let page=1;page<=5;page++){const gs=await this.api(`/gists?per_page=100&page=${page}`);const g=gs.find(x=>x.files&&x.files[this.file]);if(g){this.setGid(g.id);return g.id}if(gs.length<100)break}

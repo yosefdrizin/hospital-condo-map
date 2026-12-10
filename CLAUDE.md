@@ -31,9 +31,11 @@ Publish: commit and push `docs/`. GitHub Pages serves `docs/` from the main bran
 
 ## Deal data on the map (one map, one link)
 The owner uses the live map alone. Candidates, CoStar, comps and SBA borrowers sit on it inside `docs/deal-data.bin`, encrypted (AES-256-GCM) by step 7.
-`docs/deal_layer.js` decrypts it in the browser with a key; without the key the page is the plain public map. Open it with `outputs/private/Open My Map.url`:
-the key travels after the # (never sent to the server) and is then remembered in that browser. "Lock" on the page forgets it.
-The key is `outputs/private/map-key.txt`. It must never go in git, docs/, chat or a commit. Keep the same key across rebuilds, since old blobs stay in git history.
+`docs/deal_layer.js` decrypts it in the browser with a 4-digit PIN; without it the page is the plain public map. Anyone with the PIN can unlock it
+from "Unlock" on the page (the owner chose this over a long key on 12/10/2026, knowing all 10,000 PINs can be tried quickly). `outputs/private/Open My Map.url`
+carries the PIN after the # (never sent to the server); it is then remembered in that browser. "Lock" on the page forgets it.
+The PIN is `outputs/private/map-pin.txt` (edit it, then run step 7, to change it). The old long key `outputs/private/map-key.txt` now only encrypts
+the notes-sync Gist and travels inside the blob as `sk`; it unlocks blobs before 12/10/2026 in git history. Neither goes in git, docs/ unencrypted, chat or a commit.
 To add data: put files in the right `data/raw/` folder, run `python pipeline/run_all.py --only 7`, then commit and push `docs/deal-data.bin`. New layers go in `LAYERS` in deal_layer.js.
 Never put that data in `docs/` unencrypted, including data.json, index.html or deal_layer.js.
 The owner is a principal (buys and converts buildings himself), value-add or leased, buyers not yet chosen. Price and DCAD value do not matter
@@ -60,7 +62,7 @@ Layers: ranked buildings, medical condo projects (bulk buy = one independent own
 `data/raw/costar_listings/` replaces the property-export flag), condo sales, SBA suite purchases are on by default; the rest sit under "More data".
 Every point item carries `ad` = [[area, miles]] so the map recounts at any radius. Practice locations travel as `pl` = [[group bits, ad]].
 Notes sync: status and notes (`hcm-notes`, each with `u` timestamp and delete tombstones) can sync through a secret GitHub Gist the owner
-owns, encrypted with the map key; the token he pastes is `hcm-gh` (never in backups, git or chat).
+owns, encrypted with the old long map key (`sk`); the token he pastes is `hcm-gh` (never in backups, git or chat).
 After changing deal_layer.js, bump `?v=` on its script tag in index.html so browsers load the new version. Keyboard on a card: arrows or j/k, Esc.
 Layers drawn above the parcels must use an SVG renderer: a canvas in a higher pane covers the whole map and swallows clicks.
 The map toolbar keeps search and basemap up front; everything else sits in one "Tools" menu (map_present.js `toolsMenu`).

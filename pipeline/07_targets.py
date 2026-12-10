@@ -882,19 +882,24 @@ def main():
 
 
 def encrypt_deal_data(payload):
-    """Write the deal layers to docs/deal-data.bin, readable only with the key in outputs/private (never in git).
+    """Write the deal layers to docs/deal-data.bin, opened on the page with the 4-digit PIN in outputs/private/map-pin.txt.
 
-    gzip, then AES-256-GCM with a PBKDF2 key: salt (16 bytes) + nonce (12) + ciphertext. docs/deal_layer.js reverses it.
-    Also writes 'Open My Map.url', a double-click link that carries the key after the # (browsers don't send that part to the server).
+    gzip, then AES-256-GCM with a PBKDF2 key from the PIN: salt (16 bytes) + nonce (12) + ciphertext. docs/deal_layer.js reverses it.
+    The owner chose a 4-digit PIN over a long key (12/10/2026), knowing a PIN can be guessed by trying all 10,000.
+    map-key.txt (the old long key) rides inside the payload as "sk": notes sync encrypts the Gist with it.
+    Also writes 'Open My Map.url', a double-click link that carries the PIN after the # (browsers don't send that part to the server).
     """
-    key_file = PRIVATE / "map-key.txt"
+    pin_file, key_file = PRIVATE / "map-pin.txt", PRIVATE / "map-key.txt"
+    if not pin_file.exists():
+        pin_file.write_text(f"{secrets.randbelow(10000):04d}")
     if not key_file.exists():
         key_file.write_text(secrets.token_urlsafe(32))
-    key = key_file.read_text().strip()
+    pin, sync_key = pin_file.read_text().strip(), key_file.read_text().strip()
+    payload = payload[:-1] + ',"sk":' + json.dumps(sync_key) + "}"
     salt, nonce = os.urandom(16), os.urandom(12)
-    aes = AESGCM(PBKDF2HMAC(hashes.SHA256(), 32, salt, KDF_ROUNDS).derive(key.encode()))
+    aes = AESGCM(PBKDF2HMAC(hashes.SHA256(), 32, salt, KDF_ROUNDS).derive(pin.encode()))
     (DOCS / "deal-data.bin").write_bytes(salt + nonce + aes.encrypt(nonce, gzip.compress(payload.encode("utf-8"), 9), None))
-    (PRIVATE / "Open My Map.url").write_text(f"[InternetShortcut]\nURL={MAP_URL}#key={key}\n")
+    (PRIVATE / "Open My Map.url").write_text(f"[InternetShortcut]\nURL={MAP_URL}#pin={pin}\n")
 
 
 if __name__ == "__main__":
