@@ -84,7 +84,7 @@ let cmp=null;
 function toggleCompare(){if(cmp){endCompare();return}const btn=$('#mp-cmp');btn.setAttribute('aria-pressed','true');
   const tiles=H.mt.bases.filter(b=>b.url),cur=H.mt.getBase();const left=tiles.find(b=>b.k!==cur&&b.k==='streets')||tiles.find(b=>b.k!==cur)||tiles[0];
   if(!map.getPane('cmp')){map.createPane('cmp').style.zIndex=155}
-  cmp={base:left,x:map.getSize().x/2};cmp.layer=L.tileLayer(left.url,{pane:'cmp',maxNativeZoom:left.max,maxZoom:20,crossOrigin:true}).addTo(map);
+  cmp={base:left,x:map.getSize().x/2};cmp.layer=L.tileLayer(left.url,{pane:'cmp',maxNativeZoom:left.max,maxZoom:20,crossOrigin:true}).addTo(map);cmp.layer.getContainer().style.filter=left.filter||'';
   const bar=document.createElement('div');bar.className='mp-swipe';bar.innerHTML='<i></i><b title="Drag">⇔</b>';map.getContainer().append(bar);cmp.bar=bar;
   const lab=document.createElement('div');lab.className='mp-cmpl';map.getContainer().append(lab);cmp.lab=lab;L.DomEvent.disableClickPropagation(lab);
   const drag=e=>{const r=map.getContainer().getBoundingClientRect();cmp.x=Math.max(20,Math.min(r.width-20,(e.touches?e.touches[0].clientX:e.clientX)-r.left));clip();e.preventDefault()};
@@ -93,7 +93,7 @@ function toggleCompare(){if(cmp){endCompare();return}const btn=$('#mp-cmp');btn.
   map.on('move zoom resize',clip);label();clip()}
 function label(){const tiles=H.mt.bases.filter(b=>b.url),cur=H.mt.bases.find(b=>b.k===H.mt.getBase());
   cmp.lab.innerHTML=`<select id="mp-cmpsel">${tiles.map(b=>`<option value="${b.k}"${b.k===cmp.base.k?' selected':''}>${H.esc(b.label)}</option>`).join('')}</select><span>vs</span><b>${H.esc(cur?cur.label:'')}</b><button class="mt-x" id="mp-cmpx" aria-label="Stop comparing">×</button>`;
-  $('#mp-cmpsel').addEventListener('change',e=>{const b=H.mt.bases.find(x=>x.k===e.target.value);map.removeLayer(cmp.layer);cmp.base=b;cmp.layer=L.tileLayer(b.url,{pane:'cmp',maxNativeZoom:b.max,maxZoom:20,crossOrigin:true}).addTo(map);clip()});
+  $('#mp-cmpsel').addEventListener('change',e=>{const b=H.mt.bases.find(x=>x.k===e.target.value);map.removeLayer(cmp.layer);cmp.base=b;cmp.layer=L.tileLayer(b.url,{pane:'cmp',maxNativeZoom:b.max,maxZoom:20,crossOrigin:true}).addTo(map);cmp.layer.getContainer().style.filter=b.filter||'';clip()});
   $('#mp-cmpx').addEventListener('click',endCompare)}
 function clip(){if(!cmp)return;const s=map.getSize(),nw=map.containerPointToLayerPoint([0,0]);
   map.getPane('cmp').style.clip=`rect(${nw.y}px, ${nw.x+cmp.x}px, ${nw.y+s.y}px, ${nw.x}px)`;cmp.bar.style.left=cmp.x+'px'}
@@ -150,7 +150,7 @@ async function compose(title,note,withLegend){const mc=map.getContainer(),R=mc.g
     for(const el of p.querySelectorAll('img,canvas,svg')){if(el.closest('svg')&&el.tagName.toLowerCase()!=='svg')continue;const r=el.getBoundingClientRect();if(!r.width||!r.height)continue;
       if(r.right<R.left||r.left>R.right||r.bottom<R.top||r.top>R.bottom)continue;
       ctx.globalAlpha=opacityOf(el,mc);const x=r.left-R.left,y=r.top-R.top+head;
-      try{if(el.tagName==='IMG'){if(!el.complete||!el.naturalWidth)continue;if(!okSrc(el)){c._skipped++;continue}ctx.drawImage(el,x,y,r.width,r.height)}
+      try{if(el.tagName==='IMG'){if(!el.complete||!el.naturalWidth)continue;if(!okSrc(el)){c._skipped++;continue}const lf=el.closest('.leaflet-layer');ctx.filter=(lf&&lf.style.filter)||'none';ctx.drawImage(el,x,y,r.width,r.height);ctx.filter='none'}
         else if(el.tagName==='CANVAS')ctx.drawImage(el,x,y,r.width,r.height);
         else{const img=await svgImage(el,r);ctx.drawImage(img,x,y,r.width,r.height)}}catch(e){c._skipped++}}
     ctx.restore()}

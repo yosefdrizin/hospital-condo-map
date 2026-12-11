@@ -4,42 +4,43 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
+<style>:root{color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 <title>Hospital Condo Map</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
 <style>
 /* Layout: plat-map workspace. Fixed side panel (list, then drill-in detail) beside a full-height parcel map; stacks map-over-panel on phones. */
+/* Design system (12/11/2026). Dark is the default: a near-monochrome interface where color is kept for what matters.
+   Semantic map colors: gold = priority targets and selection, emerald = medical condos, blue = practices, coral = hospitals,
+   purple = for sale, slate = general inventory. The Light basemap switches the page to data-theme="light".
+   Spacing steps: 4, 8, 12, 16, 24 px. Inter for the interface, Geist Mono for numbers. */
 :root{
-  --canvas:#EDECE2; --surface:#FFFFFF; --ink:#16170F; --muted:#6E6C60; --rule:#D8D5C6;
-  --green:#78A167; --green-dk:#3C5A31; --tan:#AFA183; --tan-dk:#7D7158; --mixed:#9A988C;
-  --land:#F4F3EC; --parcel-line:#CFCBBA; --road:#FFFFFF; --road-edge:#C9C2B0; --road-label:#5C5A4E;
-  --u-hosp:#2B2C24; --u-med:#5B7F95; --u-off:#C9C2B0; --u-ret:#D8B98C; --u-ind:#B4AFA2; --u-apt:#E2DBC8; --u-oth:#CDC7B7;
-  --focus:#3C5A31;
-  --on-photo:#FFFFFF; --photo-halo:rgba(10,12,8,.85); --photo-sel:#FFE27A; --photo-ground:#3A3D33;
-  --f-display:"Barlow Semi Condensed","Arial Narrow",Arial,sans-serif;
-  --f-body:"Barlow","Segoe UI",Arial,sans-serif;
-  --f-mono:"DM Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+  --canvas:#0B1017; --surface:#141C26; --ink:#E4E9F0; --muted:#94A3B8; --rule:#273341;
+  --gold:#D9B66F; --emerald:#45BFA0; --blue:#6495ED; --coral:#E47C7C; --purple:#A78BFA; --slate:#536273;
+  --green:#45BFA0; --green-dk:#7FD8C0; --tan:#8FA0B3; --tan-dk:#B6C2D0; --mixed:#536273;
+  --land:#0E141C; --parcel-line:#1F2A37; --road:#253241; --road-edge:#141C26; --road-label:#7C8BA0;
+  --u-hosp:#E47C7C; --u-med:#41639B; --u-off:#3A4656; --u-ret:#4D4636; --u-ind:#2F3946; --u-apt:#26303B; --u-oth:#2B3541;
+  --focus:#D9B66F;
+  --on-photo:#FFFFFF; --photo-halo:rgba(10,12,8,.85); --photo-sel:#D9B66F; --photo-ground:#3A3D33;
+  --f-display:"Inter","Segoe UI",Arial,sans-serif;
+  --f-body:"Inter","Segoe UI",Arial,sans-serif;
+  --f-mono:"Geist Mono",ui-monospace,"SFMono-Regular",Consolas,Menlo,monospace;
+  color-scheme:dark;
 }
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --canvas:#1A1B16; --surface:#23241E; --ink:#ECEBE2; --muted:#A3A094; --rule:#3A3B32;
-  --green:#8DB67B; --green-dk:#B9D7AA; --tan:#C2B595; --tan-dk:#D9CDAE; --mixed:#8E8C80;
-  --land:#20211B; --parcel-line:#3B3D33; --road:#4A4B40; --road-edge:#2C2D25; --road-label:#B7B4A6;
-  --u-hosp:#E7E5DA; --u-med:#6F98B0; --u-off:#6C6656; --u-ret:#8A7350; --u-ind:#5B584E; --u-apt:#45433A; --u-oth:#55524A;
-  --focus:#B9D7AA; color-scheme:dark}}
-:root[data-theme="dark"]{
-  --canvas:#1A1B16; --surface:#23241E; --ink:#ECEBE2; --muted:#A3A094; --rule:#3A3B32;
-  --green:#8DB67B; --green-dk:#B9D7AA; --tan:#C2B595; --tan-dk:#D9CDAE; --mixed:#8E8C80;
-  --land:#20211B; --parcel-line:#3B3D33; --road:#4A4B40; --road-edge:#2C2D25; --road-label:#B7B4A6;
-  --u-hosp:#E7E5DA; --u-med:#6F98B0; --u-off:#6C6656; --u-ret:#8A7350; --u-ind:#5B584E; --u-apt:#45433A; --u-oth:#55524A;
-  --focus:#B9D7AA; color-scheme:dark}
+:root[data-theme="light"]{
+  --canvas:#F3F5F8; --surface:#FFFFFF; --ink:#111827; --muted:#5B6878; --rule:#D5DBE3;
+  --gold:#A9822F; --emerald:#2E9E84; --blue:#3F6FD1; --coral:#D25F5F; --purple:#7C5CE0; --slate:#8794A6;
+  --green:#2E9E84; --green-dk:#1F6F5C; --tan:#8794A6; --tan-dk:#5B6878; --mixed:#9AA5B4;
+  --land:#EEF1F5; --parcel-line:#CBD3DD; --road:#FFFFFF; --road-edge:#C3CCD8; --road-label:#5B6878;
+  --u-hosp:#D25F5F; --u-med:#7FA3E8; --u-off:#C5CEDA; --u-ret:#DCCFB0; --u-ind:#B9C2CE; --u-apt:#DDE3EA; --u-oth:#CCD4DE;
+  --focus:#A9822F; --photo-sel:#FFE27A; color-scheme:light}
 
 [hidden]{display:none!important}
 html,body{height:100%}
 body{background:var(--canvas);color:var(--ink);font-family:var(--f-body);font-size:14px;line-height:1.45}
 *{box-sizing:border-box}
-.app{height:100%;display:grid;grid-template-columns:minmax(300px,380px) 1fr;min-height:0}
+.app{height:100%;display:grid;grid-template-columns:minmax(340px,400px) 1fr;min-height:0}
 .panel{background:var(--surface);border-right:1px solid var(--rule);overflow-y:auto;min-width:0;display:flex;flex-direction:column}
 .panel-inner{padding-block:20px 28px;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:18px;display:flex;flex-direction:column;gap:18px}
 .eyebrow{font-family:var(--f-display);font-weight:600;font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
@@ -75,8 +76,7 @@ h2{font-family:var(--f-display);font-weight:700;font-size:21px;line-height:1.1;m
 .back:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .pill{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.03em;padding:2px 7px;border-radius:2px;color:#fff;white-space:nowrap}
 .pill.own,.pill.om{background:var(--green-dk)} .pill.sgl,.pill.on{background:var(--tan-dk)} .pill.mix{background:var(--mixed)} .pill.oh{background:var(--u-hosp)}
-:root[data-theme="dark"] .pill.own,:root[data-theme="dark"] .pill.sgl,:root[data-theme="dark"] .pill.om,:root[data-theme="dark"] .pill.on,:root[data-theme="dark"] .pill.oh{color:#16170F}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .pill.own,:root:not([data-theme="light"]) .pill.sgl,:root:not([data-theme="light"]) .pill.om,:root:not([data-theme="light"]) .pill.on,:root:not([data-theme="light"]) .pill.oh{color:#16170F}}
+:root:not([data-theme="light"]) .pill.own,:root:not([data-theme="light"]) .pill.sgl,:root:not([data-theme="light"]) .pill.om,:root:not([data-theme="light"]) .pill.on,:root:not([data-theme="light"]) .pill.oh{color:#0B1017}
 .facts{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--ink)}
 .facts div{padding:8px 8px 8px 0;border-bottom:1px solid var(--rule);min-width:0}
 .facts dt{font-size:11px;color:var(--muted)}
@@ -171,6 +171,21 @@ a{color:var(--green-dk);text-underline-offset:2px}
 .defs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px 28px;font-size:12.5px;color:var(--muted)}
 .defs b{color:var(--ink);font-weight:600}
 .loading{position:absolute;inset:0;display:grid;place-items:center;z-index:600;color:var(--muted);font-family:var(--f-display);font-size:15px;letter-spacing:.04em;background:var(--land)}
+/* terminal refinements: quieter rules, tighter type, gold only for selection */
+input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--gold)}
+h1{font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.2}
+h2{font-size:18px;font-weight:600;letter-spacing:-.01em;line-height:1.2}
+.eyebrow{font-size:10.5px;letter-spacing:.1em}
+.totals,.list,.facts,.tbl-wrap{border-top-color:var(--rule)}
+.chip{border-radius:4px;background:transparent}
+.row:hover{background:rgba(148,163,184,.07)}
+.row:hover .row-name{text-decoration:none}
+a{color:var(--ink)}
+.hosp-label{background:var(--surface);color:var(--ink);border:1px solid var(--rule);font-weight:500;font-size:11.5px;letter-spacing:.01em}
+.btn-num{border-color:var(--rule)}
+.panel{scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
+.basebar button[aria-pressed="true"],.seg button[aria-pressed="true"]{background:var(--gold);color:#0B1017}
+.tip{box-shadow:0 4px 16px rgba(0,0,0,.35)}
 @media (max-width:760px){
   .app{grid-template-columns:1fr;grid-template-rows:58vh auto;height:auto}
   #map{height:58vh;order:-1}
@@ -238,10 +253,10 @@ a{color:var(--green-dk);text-underline-offset:2px}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="map_tools.js?v=4" defer></script>
+<script src="map_tools.js?v=5" defer></script>
 <script src="map_data.js?v=4" defer></script>
-<script src="map_present.js?v=3" defer></script>
-<script src="deal_layer.js?v=9" defer></script>
+<script src="map_present.js?v=4" defer></script>
+<script src="deal_layer.js?v=10" defer></script>
 <script>
 (function(){
 const $=s=>document.querySelector(s);
@@ -280,7 +295,7 @@ function parcelStyle0(c){
   const A=mode==='aerial';
   if(c==='Y'||c==='V')return A?{renderer:rParcels,pane:'parcels',color:P['--on-photo'],opacity:.28,weight:.6,fill:false,interactive:c==='V'}:{renderer:rParcels,pane:'parcels',color:P['--parcel-line'],opacity:1,weight:.6,fill:false,interactive:c==='V'};
   const f=P[USE[c][0]];
-  return A?{renderer:rParcels,pane:'parcels',color:f,opacity:.95,weight:1.6,fillColor:f,fillOpacity:c==='H'?.35:.28}:{renderer:rParcels,pane:'parcels',color:P['--parcel-line'],opacity:1,weight:.7,fillColor:f,fillOpacity:c==='H'?.85:.62};
+  return A?{renderer:rParcels,pane:'parcels',color:f,opacity:.95,weight:1.6,fillColor:f,fillOpacity:c==='H'?.35:.28}:{renderer:rParcels,pane:'parcels',color:P['--parcel-line'],opacity:1,weight:.7,fillColor:f,fillOpacity:c==='H'?.42:.62};
 }
 function condoDim(c){return focus!==null&&!c.near.some(n=>n[0]===D.hospitals[focus].n)}
 function condoStyle(c,sel){const s=catOf(c);const A=mode==='aerial';const dm=!sel&&condoDim(c);
@@ -292,7 +307,9 @@ function dotStyle(c){const s=catOf(c);const dm=condoDim(c);return mtOver(c,{colo
 function mtOver(c,st){const o=window.HCM&&HCM.mtStyle&&HCM.mtStyle('condos',c);if(o){if(o.fill)st.fillColor=o.fill;if(o.op!=null){st.fillOpacity*=o.op;st.opacity*=o.op}}return st}
 const mtPass=c=>!(window.HCM&&HCM.mtPass)||HCM.mtPass('condos',c);
 function parcelDim(l){return focus!==null&&l._ctr.distanceTo([D.hospitals[focus].lat,D.hospitals[focus].lon])>MI*1.02}
-function ringColor(){return mode==='aerial'?P['--on-photo']:P['--ink']}
+function ringColor(){return mode==='aerial'?P['--on-photo']:P['--u-hosp']}
+// hospital catchment rings: thin, translucent, lightly shaded (no bright dashes)
+function ringStyle(dm){const a=mode==='aerial';return {color:ringColor(),weight:dm?.8:1.2,opacity:dm?.25:(a?.75:.55),dashArray:null,fill:true,fillColor:P['--u-hosp'],fillOpacity:dm?0:(a?.03:.05)}}
 
 function init(data){
   D=data;
@@ -322,9 +339,9 @@ function init(data){
   // SVG, not canvas: a canvas covers the whole map and would swallow clicks meant for the layers under it
   const rRings=L.svg({pane:'rings'}),rLabels=L.svg({pane:'labels'});
   D.hospitals.forEach((h,i)=>{
-    ringLayers.push(L.circle([h.lat,h.lon],{renderer:rRings,radius:MI,pane:'rings',color:ringColor(),weight:mode==='aerial'?2:1.4,dashArray:'7 6',fill:true,fillColor:P['--ink'],fillOpacity:mode==='aerial'?0:.025,interactive:false}).addTo(map));
-    qLayers.push(L.circle([h.lat,h.lon],{renderer:rRings,radius:MI/4,pane:'rings',color:ringColor(),weight:1.2,dashArray:'2 5',fill:false,interactive:false}).addTo(map));
-    const m=L.circleMarker([h.lat,h.lon],{renderer:rLabels,pane:'labels',radius:8,color:P['--surface'],weight:3,fillColor:P['--ink'],fillOpacity:1}).addTo(map);
+    ringLayers.push(L.circle([h.lat,h.lon],Object.assign({renderer:rRings,radius:MI,pane:'rings',interactive:false},ringStyle(false))).addTo(map));
+    qLayers.push(L.circle([h.lat,h.lon],{renderer:rRings,radius:MI/4,pane:'rings',color:ringColor(),weight:1,opacity:.5,dashArray:'2 5',fill:false,interactive:false}).addTo(map));
+    const m=L.circleMarker([h.lat,h.lon],{renderer:rLabels,pane:'labels',radius:7,color:P['--surface'],weight:2.5,fillColor:P['--u-hosp'],fillOpacity:1}).addTo(map);
     m.bindTooltip(esc(shortName(h.n)),{permanent:true,direction:'right',offset:[10,0],className:'hosp-label perm'});
     m.on('click',()=>selectHosp(i));hospMarkers.push(m)});
   // condos
@@ -385,9 +402,9 @@ function refresh(){
 function restyle(){readPalette();
   focusStamp++;parcelGroups.forEach(g=>{if(map.hasLayer(g)){g._stamp=focusStamp;g.eachLayer(l=>l.setStyle(parcelStyle(l._c,parcelDim(l))))}});
   roadLayer.eachLayer(l=>l.setStyle({color:l._casing?P['--road-edge']:P['--road']}));
-  ringLayers.forEach((r,i)=>{const dm=focus!==null&&i!==focus;r.setStyle({color:ringColor(),weight:mode==='aerial'?(dm?1.2:2.4):(dm?1:1.6),opacity:dm?.35:1,fillOpacity:mode==='aerial'||dm?0:.025,fillColor:P['--ink']})});
-  qLayers.forEach((r,i)=>r.setStyle({color:ringColor(),opacity:focus!==null&&i!==focus?.25:1}));
-  hospMarkers.forEach((m,i)=>{const dm=focus!==null&&i!==focus;m.setStyle({color:P['--surface'],fillColor:P['--ink'],opacity:dm?.4:1,fillOpacity:dm?.4:1});const t=m.getTooltip()&&m.getTooltip().getElement();if(t)t.classList.toggle('dim',dm)});
+  ringLayers.forEach((r,i)=>r.setStyle(ringStyle(focus!==null&&i!==focus)));
+  qLayers.forEach((r,i)=>r.setStyle({color:ringColor(),opacity:focus!==null&&i!==focus?.2:.5}));
+  hospMarkers.forEach((m,i)=>{const dm=focus!==null&&i!==focus;m.setStyle({color:P['--surface'],fillColor:P['--u-hosp'],opacity:dm?.4:1,fillOpacity:dm?.4:1});const t=m.getTooltip()&&m.getTooltip().getElement();if(t)t.classList.toggle('dim',dm)});
   condoLayers.forEach((l,i)=>l.setStyle(condoStyle(D.condos[i],state.condo===i)));
   condoDots.forEach((d,i)=>d.setStyle(dotStyle(D.condos[i])));
   if(selOutline)selOutline.setStyle({color:mode==='aerial'?P['--photo-sel']:P['--ink']});

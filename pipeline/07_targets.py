@@ -74,6 +74,118 @@ SHORT = {"Parkland Memorial Hospital": "Parkland", "UTSW Clements University Hos
 INST_RE = r"\bREIT\b|\bFUND\b|INSURANCE|PENSION|RETIREMENT|\bBANK\b|INVESTORS|CAPITAL|REALTY|EQUIT|\bASSET|PORTFOLIO|INSTITUTIONAL|TRUST CO"
 ENTITY_RE =r"\b(?:LLC|L L C|INC|LP|L P|LTD|CORP|CO|COMPANY|PARTNERS|PARTNERSHIP|HOLDINGS|PROPERTIES|INVESTMENTS|REIT|FUND|BANK|CHURCH|CITY OF|COUNTY|ISD|STATE OF|ASSOC|ASSN|GROUP|VENTURES|CAPITAL|REALTY|DEVELOPMENT)\b"
 OWNER_TYPE = {"P": "Medical practice name", "I": "Investor / other"}
+# Conversion tiers (owner's thesis, 12/11/2026): a label and a filter on the map, never scored. Occupancy is CoStar % leased
+# where CoStar and DCAD sizes agree. Without it the tier stays a range (13 = Tier 1 to 3, 45 = Tier 4 or 5), never a guess.
+TIER_FULL, TIER_STABLE, TIER_INCOME = 90, 70, 50
+TIER_NAME = {1: "Tier 1 · Full medical building", 2: "Tier 2 · Mostly leased medical", 3: "Tier 3 · Medical with vacancy",
+             13: "Tier 1 to 3 · Medical, occupancy unknown", 4: "Tier 4 · Office with income", 5: "Tier 5 · Mostly empty office",
+             45: "Tier 4 or 5 · Office, occupancy unknown", 0: "No tier (retail or other)"}
+# Unknown inputs, as bits in sig.u. 1, 2 and 4 are scored on a default, so the score has a low-to-high range; the rest are notes.
+U_DEED, U_PARK, U_STORIES, U_PARK_EST, U_NO_COSTAR, U_LEASED = 1, 2, 4, 8, 16, 32
+PRAC_COL = "Practices in Bldg (private: names)"      # workbook only; stripped from the map data
+# last names that are also common words in owner names (a provider named Park in a building owned by Park Central LLC is no match)
+NAME_STOP = {"PARK", "LAKE", "HILL", "WOOD", "WEST", "NORTH", "SOUTH", "EAST", "KING", "BANK", "LAND", "LANE", "FORD", "STONE", "GREEN",
+             "WHITE", "BROWN", "YOUNG", "LONG", "PRICE", "HALL", "TOWN", "CITY", "ROSS", "CENTER", "GROVE", "HEALTH", "MEDICAL", "DALLAS",
+             "TEXAS", "TRUST", "CHURCH", "STREET", "PLAZA", "POINT", "RIDGE", "ROCK", "ROSE", "STAR", "STATE", "TOWER", "VILLAGE"}
+
+
+def conv_tier(use, leased):
+    """Tier code from the building's use and CoStar % leased (NaN when unknown)."""
+    known = leased == leased
+    if use == "Medical office":
+        return 13 if not known else 1 if leased >= TIER_FULL else 2 if leased >= TIER_STABLE else 3
+    if use in ("Office", "Office/showroom (flex)"):
+        return 45 if not known else 4 if leased >= TIER_INCOME else 5
+    return 0
+
+
+def gap_text(u):
+    """(inputs scored on a default, inputs that are estimates or were not checked) for one building."""
+    gaps = [t for bit, t in ((U_DEED, "Years held unknown (no deed date, scored as 0)"), (U_PARK, "Parking unknown (half credit)"),
+                             (U_STORIES, "Stories unknown (half credit)")) if u & bit]
+    soft = [t for bit, t in ((U_PARK_EST, "Parking is a DCAD land estimate, not a count"),
+                             (U_NO_COSTAR, "No usable CoStar record: for-sale status, true owner and last sale not checked"),
+                             (U_LEASED, "Occupancy unknown")) if u & bit and not (bit == U_LEASED and u & U_NO_COSTAR)]
+    return "; ".join(gaps), "; ".join(soft)
+
+
+def confidence(u):
+    return "Has gaps" if u & (U_DEED | U_PARK | U_STORIES) else "Partly estimated" if u & (U_PARK_EST | U_NO_COSTAR) else "Known"
+
+
+def score_range(sig, R):
+    """Score if every unknown scored input came back worst, and best. Mirrors range() in docs/deal_layer.js."""
+    o = R["opts"]
+    lo, hi = sig.copy(), sig.copy()
+    m = (sig.u & U_DEED) > 0
+    hi.loc[m, "yrs"] = o["holdFull"] or 1
+    m = (sig.u & U_PARK) > 0
+    lo.loc[m, "park"], hi.loc[m, "park"] = 0, o["parkTarget"]
+    m = (sig.u & U_STORIES) > 0
+    lo.loc[m, "st"], hi.loc[m, "st"] = 99, 1
+    return rank_parts(lo, R)["score"], rank_parts(hi, R)["score"]
+
+
+def build_practices(hg, areas, max_mi, own_by_par, condo_par, cand_par):
+    """Practice locations (building + suite, step 3) as possible suite buyers.
+
+    Returns (sheet head, sheet rows, map items, {candidate parcel: [practice, ...]}, label function). The name is the CMS group
+    the providers bill through, where there is one. Provider names and phone numbers go to the private workbook only, never
+    into the map data. The sheet and the map layer hold independent practices; the per-building lists hold every practice inside.
+    """
+    pv = pd.read_csv(PROC / "npi_providers_near.csv", dtype=str)
+    pv = pv[pv.grp.isin(["ph", "dn", "ot"]) & pv.lat.notna()].copy()
+    pv["ind"] = pv.indep == "True"
+    recs = []
+    for ploc, x in pv.groupby("ploc"):
+        xi = x[x.ind]
+        src = xi if len(xi) else x
+        grp = src.cms_group.dropna()
+        name = grp.mode().iloc[0] if len(grp) else ""
+        size = pd.to_numeric(src[src.cms_group == name].cms_group_size, errors="coerce").max() if name else float("nan")
+        pars = sorted({p_ for s_ in x.par.dropna() for p_ in s_.split(";") if p_})
+        owners = sorted({o_ for p_ in pars for o_ in own_by_par.get(p_, ())})
+        lasts = {str(v).upper().strip() for v in x["last"].dropna()}
+        lasts = {v for v in lasts if len(v) >= 4 and v not in NAME_STOP}
+        hit = next((o_ for o_ in owners if lasts & set(re.findall(r"[A-Z']+", o_))), "")
+        spec = x.tdesc.dropna().mode()
+        ph_ = x.phone.dropna().mode()
+        who = [f"{r['last']}, {r['first']}".title() + (f" {r.cred}" if isinstance(r.cred, str) else "") for _, r in x.sort_values("last").iterrows()]
+        recs.append({
+            "ploc": ploc, "name": name, "size": None if size != size else int(size), "n": len(x), "ni": len(xi),
+            "ph": int((x.grp == "ph").sum()), "dn": int((x.grp == "dn").sum()), "ot": int((x.grp == "ot").sum()),
+            "spec": spec.iloc[0] if len(spec) else "", "addr": x.street.iloc[0], "suite": ploc.split("|")[-1],
+            "city": x.city.iloc[0], "zip": x.zip.iloc[0], "phone": ph_.iloc[0] if len(ph_) else "",
+            "lat": round(float(x.lat.iloc[0]), 6), "lon": round(float(x.lon.iloc[0]), 6), "pars": pars,
+            "setting": ("Condo building" if any(p_ in condo_par for p_ in pars) else "Ranked building" if any(p_ in cand_par for p_ in pars)
+                        else "Other building"),
+            "own": hit.title(), "who": "; ".join(who[:8]) + (f"; and {len(who) - 8} more" if len(who) > 8 else "")})
+    pr = pd.DataFrame(recs)
+    pts = gpd.GeoSeries(gpd.points_from_xy(pr.lon, pr.lat), crs=4326).to_crs(CRS_FT)
+    pr["ad"] = area_dist(pts, hg, areas, max_mi)
+    label = lambda r: r["name"] or f"Unnamed · {r['spec'] or 'practice'}"  # noqa: E731   (r is one of recs)
+    head = ["Practice (CMS group)", "Providers", "Address", "Suite", "City", "ZIP", "Phone", "Providers at Location", "Independent Providers",
+            "Physicians", "Dentists", "Other Outpatient", "Main Specialty", "CMS Group Size", "Building Setting", "DCAD Owner Name Match",
+            "Nearest Area", "Distance (mi)", "Parcels"]
+    ind = pr[(pr.ni > 0) & pr.ad.map(len).gt(0)].sort_values(["city", "addr", "suite"])
+    rows, items = [], []
+    for r in ind.itertuples():
+        a_, d_ = min(r.ad, key=lambda z: z[1])
+        rows.append([r.name, r.who, r.addr, r.suite, r.city, r.zip, r.phone, r.n, r.ni, r.ph, r.dn, r.ot, r.spec, r.size, r.setting, r.own,
+                     areas[a_]["n"], d_, "; ".join(r.pars)])
+        items.append({"lat": r.lat, "lon": r.lon, "ad": r.ad, "f": {
+            "Practice": r.name or f"Unnamed · {r.spec or 'practice'}", "Address": r.addr, "Suite": r.suite, "City": r.city,
+            "Providers at Location": r.n, "Physicians": r.ph, "Dentists": r.dn, "Other Outpatient": r.ot, "Main Specialty": r.spec,
+            "CMS Group Size": r.size, "Building Setting": r.setting, "DCAD Owner Name Match": r.own}})
+    inside = {}
+    for rec in recs:
+        for p_ in rec["pars"]:
+            if p_ in cand_par:
+                inside.setdefault(p_, []).append(rec)
+    by_par = {p_: sorted(v, key=lambda r: -r["n"]) for p_, v in inside.items()}
+    log(f"practice locations: {len(pr):,} in all, {len(ind):,} independent within {max_mi:g} mi; {int((ind['name'] != '').sum()):,} with a CMS group name, "
+        f"{int((ind.own != '').sum()):,} with a DCAD owner name match")
+    return head, rows, items, by_par, label
 
 
 def load_costar(p, addr_par, folder="costar"):
@@ -428,11 +540,18 @@ def score_candidates(b, costar_row, geo, sba_pts):
         "single": ((b.own_n <= 1) & ~inst).astype(int), "occ": b.occ.astype(int), "inst": inst.astype(int),
         "pl": b.px.astype(int), "prac": b.prac, "sba": b.sba1, "comp": b.comp, "pp": pct(b.prac).round(4), "ps": pct(b.sba1).round(4), "pc": pct(b.comp).round(4),
         "sf": b.SF.round().astype(int), "use": uses, "park": park.round(2), "st": b.ST.fillna(0).astype(int),
+        # tier (label and filter only) and which inputs are unknown or estimated (bits, see U_*)
+        "tier": [conv_tier(u_, l_) for u_, l_ in zip(uses, leased)],
+        "u": (b.deed.isna().astype(int) * U_DEED + park.isna().astype(int) * U_PARK + (~(b.ST > 0)).astype(int) * U_STORIES
+              + (b.pkc.isna() & b.pkx.notna()).astype(int) * U_PARK_EST + pd.Series([t is None for t in rows]).astype(int) * U_NO_COSTAR
+              + leased.isna().astype(int) * U_LEASED),
         # shown on the card, not scored (owner's call): age, vacancy, tax value trend, DCAD value
         "yr": b.YR.fillna(0).astype(int), "vac": ((100 - leased) / 100).clip(0, 1).round(2), "tax": b.tax.round(1), "val": b.val.fillna(0).round().astype(int)})
     parts = rank_parts(sig, RANK)
     b["s_own"], b["s_fit"], b["s_dem"], b["score"] = parts["own"], parts["fit"], parts["dem"], parts["score"]
     b["grade"] = b.score.map(lambda v: grade(v, RANK))
+    b["lo"], b["hi"] = score_range(sig, RANK)
+    b["ctier"], b["u"] = sig.tier.map(TIER_NAME), sig.u
     b["yrs"] = yrs.round().astype(int)
     ok = eligible(sig, RANK) & b.near.map(len).gt(0)               # default view: inside 1 mile, default screens
     b["rank"] = b.score.where(ok).rank(ascending=False, method="first")
@@ -514,6 +633,8 @@ def main():
     akey = (ai.STREET_NUM.fillna("").str.strip() + " " + ai.FULL_STREET_NAME.fillna("")).map(norm_street)
     pars = ai.assign(akey=akey).groupby("akey").GIS_PARCEL_ID.agg(lambda x: set(x))
     addr_par = {k: next(iter(v)) for k, v in pars.items() if len(v) == 1}     # skip addresses spanning parcels
+    # every titled owner name on each parcel (condo suites included), to see whether a practice already owns where it sits
+    own_by_par = ai.assign(o=ai.OWNER_NAME1.fillna("").str.strip().str.upper()).groupby("GIS_PARCEL_ID").o.agg(lambda s: set(s) - {""}).to_dict()
     ai = ai[~ai.GIS_PARCEL_ID.isin(condo_par)]
 
     ai["code"] = [site.parcel_code(c, s, d) for c, s, d in zip(ai.BLDG_CLASS_DESC, ai.SPTD_CODE, ai.DIVISION_CD)]
@@ -625,10 +746,17 @@ def main():
     b["listed"] = b.GIS_PARCEL_ID.isin(set(ls.par.dropna())) if ls is not None else False
     b = score_candidates(b, costar_row, geo, sba_out[2] if sba_out else None)
     b["chg"] = change_flags(b)
+    prac_head, prac_rows, prac_items, prac_in, prac_label = build_practices(hg, areas, max_mi, own_by_par, condo_par, set(b.GIS_PARCEL_ID))
+
+    def prac_names(par):
+        """Workbook cell: who is inside, by CMS group name or else provider names (private workbook only)."""
+        return " | ".join(f"{x['name'] or x['who']}{' (' + x['suite'] + ')' if x['suite'] else ''}" + ("" if x["ni"] else " [hospital-employed]")
+                          for x in prac_in.get(par, []))
 
     rows = []
     for r in b.itertuples():
         nd, nh = r.nearest
+        gaps, soft = gap_text(r.u)
         rows.append([None if r.rank != r.rank else int(r.rank), r.grade, r.score, r.why, nh, nd, len(r.near), f"{s(r.num)} {s(r.street)}".strip(), s(r.city),
                      r.name if isinstance(r.name, str) and r.name != "UNASSIGNED" else "", s(r.cls), use_category(r.cls, r.sptd),
                      int(r.SF), int(r.NRA) if r.NRA > 0 else None, int(r.YR) if r.YR > 0 else None,
@@ -643,7 +771,8 @@ def main():
                      r.ph, r.dn, r.ot, r.cl, r.px, r.accts, r.acct, r.GIS_PARCEL_ID, *costar_cols(r.GIS_PARCEL_ID, r.SF),
                      round(100 * r.s_own), round(100 * r.s_fit), round(100 * r.s_dem), r.prac, r.sba1, r.comp, r.yrs,
                      None if r.tax != r.tax else round(r.tax, 1), int(r.prev) if r.prev > 0 else None, r.own_n, "Yes" if r.occ else "No",
-                     "Yes" if r.listed else "No", r.tier, ", ".join(r.chg)])
+                     "Yes" if r.listed else "No", r.tier, ", ".join(r.chg),
+                     r.ctier, confidence(r.u), gaps, soft, int(r.lo), int(r.hi), prac_names(r.GIS_PARCEL_ID)])
 
     # ring summary from the site data (supply) + this step (candidates)
     d = json.loads((DOCS / "data.json").read_text())
@@ -679,13 +808,16 @@ def main():
               "Owner Likely to Sell (0-100)", "Building Fit (0-100)", "Buyer Demand Nearby (0-100)", "Practices within 1/2 mi",
               "SBA Loans within 1 mi", "Indep. Medical Condo Suites within 1 mi", "Years Held",
               "DCAD Value Change vs Prior Yr (%)", "DCAD Prior Yr Market Value", "Owner's Parcels in County", "Owner-occupied",
-              "Listed (CoStar listings)", "Default Screens", "Changes Since Last Build"]
+              "Listed (CoStar listings)", "Default Screens", "Changes Since Last Build",
+              "Conversion Tier", "Data Confidence", "Data Gaps (scored on a default)", "Estimated or Not Checked",
+              "Score if Unknowns Worst", "Score if Unknowns Best", PRAC_COL]
     fmt_by = {"Distance (mi)": "0.00", "Bldg SF": "#,##0", "Net Leasable SF": "#,##0", "DCAD Value": "$#,##0", "Value / SF": "$#,##0",
               "Land SF (DCAD)": "#,##0", "Footprint SF (DCAD)": "#,##0", "Open Land per 1,000 SF Bldg": "#,##0", "Est. Parking/1,000 (land)": "0.0",
               "CoStar RBA": "#,##0", "CoStar Available SF": "#,##0", "CoStar Last Sale Price": "$#,##0", "DCAD Prior Yr Market Value": "$#,##0"}
     xl.sheet(wb.create_sheet("Candidate Buildings"), cand_head,
              rows, [6, 6, 6, 60, 38, 9, 9, 28, 12, 26, 24, 16, 10, 10, 8, 8, 7, 24, 10, 10, 10, 9, 12, 10, 10, 13, 9, 11, 34, 20, 18, 44, 7, 9, 9, 9, 9, 9, 8, 20, 20,
-                    11, 26, 20, 16, 7, 10, 9, 8, 7, 8, 10, 14, 7, 9, 11, 13, 30, 9, 14, 11, 9, 9, 9, 9, 9, 9, 7, 9, 13, 9, 9, 9, 18, 24],
+                    11, 26, 20, 16, 7, 10, 9, 8, 7, 8, 10, 14, 7, 9, 11, 13, 30, 9, 14, 11, 9, 9, 9, 9, 9, 9, 7, 9, 13, 9, 9, 9, 18, 24,
+                    34, 14, 40, 44, 9, 9, 60],
              {xl.L(cand_head.index(k) + 1): v for k, v in fmt_by.items()})
     if cs is not None:
         cs["status"] = [why_not(r) for r in cs.itertuples()]
@@ -699,6 +831,8 @@ def main():
         review_head = ["Status vs DCAD", "CoStar Condo", "Address", "City", "CoStar Name", "CoStar Type", "CoStar Secondary Type", "CoStar RBA",
                        "DCAD Bldg Class", "CoStar True Owner", "CoStar ID", "CoStar Match"]
         xl.sheet(wb.create_sheet("CoStar Review"), review_head, review, [32, 8, 30, 12, 28, 24, 18, 10, 24, 30, 11, 14], {"H": "#,##0"})
+    xl.sheet(wb.create_sheet("Practices (Buyers)"), prac_head, prac_rows, [34, 44, 30, 8, 14, 7, 13, 9, 9, 9, 9, 9, 30, 9, 16, 30, 30, 8, 24],
+             {"R": "0.00"})
     comps = load_comps(hg)
     if comps is not None:
         sum_head = ["Sale Kind", "Area", "Segment", "Closed Sale Records", "Owner-user Sales", "Inside a 1-mile Ring", "Prices Counted",
@@ -739,6 +873,21 @@ def main():
                     f"within {SETTINGS['radius_miles']:g} mile. Rank counts only buildings that pass them. Price and DCAD value are not used. "
                     "Age, vacancy and the DCAD value trend are shown but not scored. CoStar facts count only where CoStar and DCAD sizes agree within 25%. "
                     "These are the defaults; on the map every weight, screen and the radius can be changed live."),
+        ("Conversion tier", f"A label and a map filter, never part of the score. Medical office: Tier 1 at {TIER_FULL}%+ leased, Tier 2 at {TIER_STABLE}% to "
+                            f"{TIER_FULL - 1}%, Tier 3 under {TIER_STABLE}%. Office and flex: Tier 4 at {TIER_INCOME}%+ leased, Tier 5 under {TIER_INCOME}%. "
+                            "Leased % is CoStar's (broker-reported), used only where CoStar and DCAD sizes agree within 25%. Where it is missing the tier "
+                            "stays a range (Tier 1 to 3, or Tier 4 or 5). Retail and other uses have no tier. Tier 1 and 2 also depend on who the tenants "
+                            "are: see the practices column and verify with a rent roll."),
+        ("Data confidence", "Has gaps = at least one scored input is missing and was scored on a default (no deed date counts as 0 years held; unknown "
+                            "parking or stories get half credit). The two 'Score if Unknowns' columns show the score if every such input came back worst "
+                            "and best. Partly estimated = nothing missing, but parking is the DCAD land estimate or there is no usable CoStar record "
+                            "(so for-sale status, true owner and last sale were not checked). Known = every scored input comes from a record."),
+        ("Practices (buyers)", "One row per practice location (building + suite) with at least one independent physician, dentist or other outpatient "
+                               f"provider within {max_mi:g} miles of a hospital. The practice name is the CMS group the providers bill Medicare through; most "
+                               "locations have none (dentists and therapists rarely enroll), so the Providers column lists the people. CMS Group Size is the "
+                               "group's member count everywhere, not at this address. DCAD Owner Name Match = a provider's last name appears in a titled "
+                               "owner name on that parcel: a hint that the practice already owns there, to verify. No match proves nothing, since LLCs hide "
+                               "owners. Provider names and phones are public NPI Registry data; they stay in this workbook and are not in the map data."),
         ("Building facts", "DCAD commercial detail: gross building area, net leasable area, earliest year built, latest remodel year, "
                            "stories, DCAD quality and condition grades, total appraised value and latest deed transfer date. "
                            "Value / SF is DCAD value over gross SF, not a market price. Value change vs prior year compares the 2026 total value "
@@ -794,9 +943,13 @@ def main():
     # everything above as private.json for the local private map (pipeline/serve_private.py)
     bs = b                                # same order as rows
     shapes = gpd.GeoSeries(geo.reindex(bs.GIS_PARCEL_ID).values, crs=CRS_FT).to_crs(4326).simplify(0.00001)
+    # practices inside each candidate for the card: [label, providers, main specialty, suite, independent 1/0, owner name match 1/0].
+    # The workbook's provider-name column stays out of the map data.
     cand_items = [{"lat": round(pt.y, 6), "lon": round(pt.x, 6), "g": [polyline(x) for x in poly_rings(gm)], "rings": [x[1] for x in near_],
-                   "code": code, "s": sg, "ad": ad_, "fl": fl_, "f": dict(zip(cand_head, row))}
-                  for row, gm, pt, near_, code, sg, ad_, fl_ in zip(rows, shapes, shapes.representative_point(), bs.near, bs.code, bs.sig, bs.ad, bs.chg)]
+                   "code": code, "s": sg, "ad": ad_, "fl": fl_, "f": {k: v for k, v in zip(cand_head, row) if k != PRAC_COL},
+                   "pr": [[prac_label(x), x["n"], x["spec"], x["suite"], int(x["ni"] > 0), int(bool(x["own"]))] for x in prac_in.get(par_, [])]}
+                  for row, gm, pt, near_, code, sg, ad_, fl_, par_ in zip(rows, shapes, shapes.representative_point(), bs.near, bs.code, bs.sig, bs.ad,
+                                                                          bs.chg, bs.GIS_PARCEL_ID)]
 
     def pt_ad(pts):
         pts = list(pts)
@@ -849,7 +1002,7 @@ def main():
                            "Latest Deed": max(x.DEED_TXFR_DATE.dropna().str[:10], default=""), "DCAD Regime": rid}})
     log(f"medical condo projects within {max_mi:g} mi: {len(cprj)}; with a bulk-buy owner: {sum(c['f']['Bulk Buy'] != 'No' for c in cprj)}")
 
-    layers = {"cand": cand_items, "cprj": cprj}
+    layers = {"cand": cand_items, "cprj": cprj, "prac": prac_items}
     # listings: the CoStar listings export when there is one, else properties CoStar marks for sale in the property exports
     lsrc = ls if ls is not None else (cs[cs["For Sale Status"] == "Y"] if cs is not None else None)
     if lsrc is not None and len(lsrc):
@@ -875,7 +1028,8 @@ def main():
         None if isinstance(o, float) and o != o else o)
     area_meta = [{k: a[k] for k in ("n", "hosp", "short", "beds", "pts")} for a in areas]
     payload = json.dumps(clean({"layers": layers, "sheets": sheets, "rank": RANK, "costarAsOf": cs_asof, "listAsOf": ls_asof, "built": d["built"],
-                                "areas": area_meta, "pl": pl, "maxMi": max_mi, "npiAsOf": d.get("npiAsOf", "")}),
+                                "areas": area_meta, "pl": pl, "maxMi": max_mi, "npiAsOf": d.get("npiAsOf", ""),
+                                "tiers": {str(k): v for k, v in TIER_NAME.items()}}),
                          separators=(",", ":"), default=lambda o: o.item() if hasattr(o, "item") else str(o))
     encrypt_deal_data(payload)
     log("docs/deal-data.bin written (encrypted): " + str({k: len(v) for k, v in layers.items()}))

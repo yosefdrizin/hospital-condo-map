@@ -4,13 +4,19 @@
 const $=s=>document.querySelector(s);
 const USGS='https://basemap.nationalmap.gov/arcgis/rest/services/';
 // public-domain imagery and topo from USGS (tiles to zoom 16, scaled up beyond); street map from OpenStreetMap
+// Dark and Light are OpenStreetMap tiles toned down with a CSS filter (no new tile provider, same attribution).
+// Light also switches the page to its light theme; every other basemap uses the dark interface.
+const OSM='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const BASES=[
+ {k:'dark',label:'Dark',mode:'plan',url:OSM,max:19,attr:'© OpenStreetMap contributors',noRoads:true,note:'Default: for reading markets',
+  filter:'grayscale(1) invert(1) brightness(.74) contrast(1.22) sepia(.35) hue-rotate(178deg) saturate(1.5)'},
+ {k:'light',label:'Light',mode:'plan',url:OSM,max:19,attr:'© OpenStreetMap contributors',noRoads:true,theme:'light',filter:'grayscale(1) brightness(1.05) contrast(.9)'},
  {k:'sat',label:'Satellite',mode:'aerial',url:USGS+'USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',max:16,attr:'Imagery: USGS The National Map, USDA NAIP'},
  {k:'hyb',label:'Satellite + labels',mode:'aerial',url:USGS+'USGSImageryTopo/MapServer/tile/{z}/{y}/{x}',max:16,attr:'USGS The National Map'},
  {k:'snap',label:'Sharp aerial snapshots',mode:'aerial',url:null,attr:'Imagery: USGS The National Map, USDA NAIP',note:'Stitched close-ups around each hospital'},
- {k:'streets',label:'Streets',mode:'plan',url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',max:19,attr:'© OpenStreetMap contributors',noRoads:true},
- {k:'topo',label:'Topo',mode:'plan',url:USGS+'USGSTopo/MapServer/tile/{z}/{y}/{x}',max:16,attr:'USGS The National Map',noRoads:true},
- {k:'plan',label:'Plan (parcels only)',mode:'plan',url:null,attr:''}];
+ {k:'plan',label:'Parcels',mode:'plan',url:null,attr:'',note:'Parcel lines and streets only'},
+ {k:'streets',label:'Streets (color)',mode:'plan',url:OSM,max:19,attr:'© OpenStreetMap contributors',noRoads:true},
+ {k:'topo',label:'Topo',mode:'plan',url:USGS+'USGSTopo/MapServer/tile/{z}/{y}/{x}',max:16,attr:'USGS The National Map',noRoads:true}];
 const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let H,map,tile=null,base=null,baseOpacity=store.get('hcm-base-op',1);
 
@@ -27,7 +33,9 @@ function boot(){H=window.HCM;map=H.map;H.searchProviders=H.searchProviders||[];
   map.getContainer().append(tools);
   [bar,tools].forEach(el=>{L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el)});
   const old=$('.basebar');if(old)old.hidden=true;
-  const saved=store.get('hcm-basemap',H.getMode()==='plan'?'plan':'sat');setBase(BASES.find(b=>b.k===saved)?saved:'sat');
+  // the dark map became the default on 12/11/2026: switch once, then remember whatever the owner picks
+  let saved=store.get('hcm-basemap','dark');if(!store.get('hcm-ui2',0)){store.set('hcm-ui2',1);saved='dark'}
+  setBase(BASES.find(b=>b.k===saved)?saved:'dark');
   $('#mt-base').addEventListener('click',e=>toggleMenu('base',e.currentTarget));
   $('#mt-layers').addEventListener('click',e=>toggleMenu('layers',e.currentTarget));
   tools.querySelectorAll('[data-m]').forEach(b=>b.addEventListener('click',()=>measure(b.dataset.m,b)));
@@ -62,7 +70,8 @@ if(window.HCM)boot();else window.addEventListener('hcm-ready',boot,{once:true});
 // ---------- basemaps ----------
 function setBase(k){const b=BASES.find(x=>x.k===k);base=b;store.set('hcm-basemap',k);
   if(tile){map.removeLayer(tile);tile=null}
-  if(b.url){tile=L.tileLayer(b.url,{pane:'basetiles',maxNativeZoom:b.max,maxZoom:20,opacity:baseOpacity,attribution:b.attr,crossOrigin:true,detectRetina:false}).addTo(map)}
+  if(b.url){tile=L.tileLayer(b.url,{pane:'basetiles',maxNativeZoom:b.max,maxZoom:20,opacity:baseOpacity,attribution:b.attr,crossOrigin:true,detectRetina:false}).addTo(map);tile.getContainer().style.filter=b.filter||''}
+  if(b.theme==='light')document.documentElement.setAttribute('data-theme','light');else document.documentElement.removeAttribute('data-theme');
   H.setMode(b.mode);H.setLive(!!b.url&&b.mode==='aerial');
   const roads=$('#l-roads');if(roads&&b.noRoads&&roads.checked){roads.checked=false;roads.dispatchEvent(new Event('change'))}
   if(roads&&!b.noRoads&&!roads.checked){roads.checked=true;roads.dispatchEvent(new Event('change'))}
@@ -342,7 +351,7 @@ const CSS=`
 .mt-hit{all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:7px 10px;border-bottom:1px solid var(--rule)}
 .mt-hit b{display:block;font-size:12.5px;font-weight:600}.mt-hit small{display:block;font-size:11.5px;color:var(--muted)}
 .mt-hit:hover,.mt-hit.on{background:var(--canvas)}.mt-none{margin:0;padding:8px 10px;font-size:12px;color:var(--muted)}
-.mt-btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:var(--f-display);font-weight:600;font-size:12.5px;letter-spacing:.03em;color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:6px 10px;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap}
+.mt-btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-family:var(--f-display);font-weight:500;font-size:12.5px;letter-spacing:0;color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:4px;padding:6px 10px;box-shadow:0 1px 4px rgba(0,0,0,.18);white-space:nowrap}
 .mt-btn:hover,.mt-btn[aria-expanded="true"]{border-color:var(--ink)}.mt-btn[aria-pressed="true"]{background:#fde047;color:#111;border-color:#fde047}
 .mt-btn:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .mt-tools{position:absolute;top:max(12px,env(safe-area-inset-top,0px));right:58px;z-index:560;display:flex;gap:6px}
@@ -352,6 +361,7 @@ const CSS=`
 .mt-opt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:9px;align-items:center;width:100%;padding:6px 6px;border-radius:4px}
 .mt-opt small{display:block;color:var(--muted);font-size:11px}.mt-opt:hover{background:var(--canvas)}.mt-opt[aria-pressed="true"]{background:var(--canvas);font-weight:600}
 .mt-sw{display:inline-block;width:26px;height:18px;border-radius:3px;border:1px solid var(--rule);flex:none;background-size:cover}
+.mt-sw.mt-dark{background:linear-gradient(135deg,#0B1017 50%,#253241 50%)}.mt-sw.mt-light{background:linear-gradient(135deg,#EEF1F5 50%,#C3CCD8 50%)}
 .mt-sat,.mt-snap{background:linear-gradient(135deg,#3f4a36,#7a7d5c 45%,#5e6650)}.mt-hyb{background:linear-gradient(135deg,#3f4a36,#7a7d5c 45%,#5e6650);box-shadow:inset 0 0 0 2px rgba(255,255,255,.6)}
 .mt-streets{background:linear-gradient(135deg,#f2efe9,#fff 50%,#e8e2d3)}.mt-topo{background:linear-gradient(135deg,#eef0e2,#d9e3c8 50%,#f4eedc)}.mt-plan{background:var(--land)}
 .mt-row{display:flex;gap:8px;align-items:center;padding:5px 4px;cursor:pointer}.mt-row input{margin:0}

@@ -56,6 +56,20 @@ Deal mode follows his path in three steps (answers to 40 questions, 11/9/2026):
    previous build on different source data (`outputs/private/last_build.json`); the 11/9/2026 build is the first baseline.
 3. **Brief**: "One-page brief" on the card opens a Holiner-branded printable page (green #78A167, tan #AFA183, cream #EDECE2) with a USGS aerial and
    the parcel outline; print or save as PDF.
+Since 12/11/2026 the three steps show as four workspace tabs in deal mode: **Markets** (areas), **Acquisitions** (buildings), **Buyers**
+(practice locations) and **Pipeline** (buildings he marked, grouped by the same five statuses; he chose no new pipeline stages). The brief
+still opens from a building card. His 12/11/2026 answers to a ChatGPT-written "ownership arbitrage" thesis: tiers as a filter, price stays out
+(no spread or equity calculator, so cards never show an equity figure), five statuses only, buyer list on the map and in the workbook.
+- **Conversion tier** (label and filter, never scored; `conv_tier` in 07_targets.py, `sig.tier`, labels in payload `tiers`): medical office is
+  Tier 1 at 90%+ leased, Tier 2 at 70 to 89, Tier 3 under 70; office / flex is Tier 4 at 50%+, Tier 5 under 50. Leased % is CoStar's, used only
+  where CoStar and DCAD sizes agree within 25%; otherwise the tier stays a range (codes 13 and 45). Retail and other = no tier (0).
+- **Known vs guessed** (`sig.u` bitmask): 1 no deed date (years held scored 0), 2 parking unknown (half credit), 4 stories unknown (half
+  credit), 8 parking is the DCAD land estimate, 16 no usable CoStar record, 32 leased % unknown. Bits 1, 2, 4 give a score range:
+  `score_range` (Python) and `range()` (deal_layer.js) must stay the same math. Cards say "Unverified" for anything missing; never fill a gap.
+- **Practices (buyers)**: `build_practices` in 07_targets.py groups NPI providers by practice location (building + suite). The workbook sheet
+  "Practices (Buyers)" has provider names and phones; the map layer `prac` and each building's `pr` list carry only the CMS group name (or
+  "Unnamed · specialty"), counts, specialty and a DCAD owner name match flag. Keep individual provider names and phones out of the map data.
+  Only about 750 of 5,500 independent locations have a CMS group name; real practice names would need an NPI-2 (organization) pull, not done.
 Defaults live in `RANK` in 07_targets.py; `rank_parts` (Python) and `score()` in deal_layer.js must stay the same math (both round half up;
 check that the workbook's score total equals the map's). His settings live in localStorage `hcm-rank2`; the workbook shows defaults.
 Layers: ranked buildings, medical condo projects (bulk buy = one independent owner holds 2+ suites), for sale (CoStar; a listings export in
@@ -119,8 +133,17 @@ Single file, Leaflet 1.9.4 from cdnjs. Loads `data.json` and `basemap.json`. Fea
 ownership vs structure coloring, map-driven hospital focus (center inside a ring at zoom 13.5+ switches the panel;
 others dim; zoom below 13 returns to all), overlap switcher chips, Supply and demand numbers sheet (sortable).
 Data field names in data.json are short on purpose (see 05_build_site.py for the meaning of each key).
-`docs/map_tools.js` (public, no data) adds Felt-style tools: basemap menu (live USGS satellite / satellite+labels, sharp NAIP snapshots,
-OpenStreetMap streets, USGS topo, plan), search (hospitals, condos, parcels, deal data via `HCM.searchProviders`, addresses via Nominatim),
+Look (12/11/2026, from the owner's "investment terminal" brief): dark interface by default (background #0B1017, panels #141C26, borders
+#273341, text #E4E9F0, secondary #94A3B8), Inter for text and Geist Mono for numbers. Map colors mean one thing each: gold #D9B66F = priority
+targets (grade A) and selection, emerald #45BFA0 = medical condos, blue #6495ED = independent practices, coral #E47C7C = hospitals, purple
+#A78BFA = for sale, slate #536273 = everything else. Do not use gold for anything that is not a priority or the current selection.
+The tokens are CSS variables in index.html (`:root`, with a `:root[data-theme="light"]` variant that only the Light basemap turns on).
+Default basemap is Dark: OpenStreetMap tiles toned with a CSS `filter` (chosen over CARTO / Stadia / Esri dark tiles, whose free tiers do not
+clearly cover commercial use); Light is the same tiles in gray. Compare and Export apply the same filter. The one-time switch of existing
+browsers to Dark is the localStorage flag `hcm-ui2`. The printable brief keeps the Holiner colors.
+Still open from that brief: right-side property panel, marker clustering, zoom-dependent layers, icon toolbar, parcel outlines as markers.
+`docs/map_tools.js` (public, no data) adds Felt-style tools: basemap menu (Dark, Light, live USGS satellite / satellite+labels, sharp NAIP
+snapshots, Parcels (the old plan view), OpenStreetMap streets in color, USGS topo), search (hospitals, condos, parcels, deal data via `HCM.searchProviders`, addresses via Nominatim),
 measure distance / area / radius, and a Layers panel that mirrors the page's own checkboxes. Live NAIP tiles are too slow (over 60 s a tile), so
 close-ups near hospitals still use the stitched NAIP snapshots. Roadmap the owner chose: (1) look and navigation [done], (2) styling and filters
 [done], (3) own data and drawing [done], (4) dashboards and presenting [done]. Bump `?v=` on map_tools.js after changes.

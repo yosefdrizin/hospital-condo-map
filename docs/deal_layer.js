@@ -1,19 +1,22 @@
 // Deal mode. This file holds no data: everything is in deal-data.bin, encrypted by pipeline/07_targets.py.
 // Without the key the page stays the plain public map. The key arrives once as #key=... and is kept in this browser only.
-// Path: 1 Areas (where to hunt) -> 2 Buildings (what to buy there, graded A/B/C) -> 3 Brief (one printable page).
+// Workspaces: Markets (areas, where to hunt) -> Acquisitions (buildings, graded A/B/C, filtered by tier) -> Buyers (practice
+// locations) -> Pipeline (buildings you marked). A building card opens from any of them; its brief is one printable page.
 (function(){
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
-const GCOL={A:'#e11d48',B:'#ff7a1a',C:'#94a3b8'};                 // building grades
-const ACOL={A:'#22c55e',B:'#f59e0b',C:'#94a3b8'};                 // area grades
+const GCOL={A:'#D9B66F',B:'#8FA0B3',C:'#536273'};                 // building grades: gold is kept for priority (A)
+const ACOL={A:'#D9B66F',B:'#8FA0B3',C:'#536273'};                 // area grades
+const GBG=(pal,g)=>`background:${pal[g]};color:${g==='C'?'#E4E9F0':'#0B1017'}`;
 const LAYERS=[
- {k:'cand',label:'Ranked buildings',color:'#ff7a1a',on:true,core:true,name:f=>f['Address'],sub:f=>`Grade ${f['Grade']} · ${f['Use']} · ${num(f['Bldg SF'])} SF`},
- {k:'cprj',label:'Medical condo projects',color:'#34d399',on:true,core:true,name:f=>f['Project'],sub:f=>`${f['Independent Medical Suites']} independent medical of ${f['Suites']} suites${f['Bulk Buy']!=='No'?' · bulk buy':''}`},
- {k:'list',label:'For sale (CoStar)',color:'#a78bfa',on:true,core:true,name:f=>f['Property Name']||f['Property Address'],sub:f=>[f['City'],f['Property Type'],f['RBA']?num(f['RBA'])+' SF':'',f['For Sale Price Per SF']?`asking $${num(f['For Sale Price Per SF'])}/SF`:''].filter(Boolean).join(' · ')},
- {k:'condo',label:'Condo sales (CoStar)',color:'#2dd4bf',on:true,core:true,name:f=>String(f['Address']||'').replace(' (Condo)',''),sub:f=>compSub(f)},
- {k:'buys',label:'SBA suite purchases',color:'#e879f9',on:true,core:true,name:f=>f['Borrower'],sub:f=>`${f['Borrower Address']} · est. $${f['Est. $/SF']}/SF`},
- {k:'bldg',label:'Building sales (CoStar)',color:'#60a5fa',name:f=>f['Address'],sub:f=>compSub(f)},
- {k:'loans',label:'SBA practice loans',color:'#fde047',name:f=>f['Borrower'],sub:f=>`${f['City']} · ${f['Loan Date']} · ${money(f['Est. Project Cost'])} est. project`},
- {k:'review',label:'Other CoStar buildings',color:'#cbd5e1',name:f=>f['CoStar Name']||f['Address'],sub:f=>f['Status vs DCAD']}];
+ {k:'cand',label:'Ranked buildings',color:'#D9B66F',on:true,core:true,name:f=>f['Address'],sub:f=>`Grade ${f['Grade']} · ${f['Use']} · ${num(f['Bldg SF'])} SF`},
+ {k:'cprj',label:'Medical condo projects',color:'#45BFA0',on:true,core:true,name:f=>f['Project'],sub:f=>`${f['Independent Medical Suites']} independent medical of ${f['Suites']} suites${f['Bulk Buy']!=='No'?' · bulk buy':''}`},
+ {k:'list',label:'For sale (CoStar)',color:'#A78BFA',on:true,core:true,name:f=>f['Property Name']||f['Property Address'],sub:f=>[f['City'],f['Property Type'],f['RBA']?num(f['RBA'])+' SF':'',f['For Sale Price Per SF']?`asking $${num(f['For Sale Price Per SF'])}/SF`:''].filter(Boolean).join(' · ')},
+ {k:'condo',label:'Condo sales (CoStar)',color:'#8FD9C4',on:true,core:true,name:f=>String(f['Address']||'').replace(' (Condo)',''),sub:f=>compSub(f)},
+ {k:'buys',label:'SBA suite purchases',color:'#9DB8F2',on:true,core:true,name:f=>f['Borrower'],sub:f=>`${f['Borrower Address']} · est. $${f['Est. $/SF']}/SF`},
+ {k:'bldg',label:'Building sales (CoStar)',color:'#7A8CA3',name:f=>f['Address'],sub:f=>compSub(f)},
+ {k:'loans',label:'SBA practice loans',color:'#4F6FB5',name:f=>f['Borrower'],sub:f=>`${f['City']} · ${f['Loan Date']} · ${money(f['Est. Project Cost'])} est. project`},
+ {k:'prac',label:'Practices (possible buyers)',color:'#6495ED',name:f=>f['Practice'],sub:f=>pracSub(f)},
+ {k:'review',label:'Other CoStar buildings',color:'#536273',name:f=>f['CoStar Name']||f['Address'],sub:f=>f['Status vs DCAD']}];
 const NOTE={
  cand:'Sources: DCAD 2026 roll, CMS NPI Registry, CoStar (11/3/2026), SBA (9/30/2026). The grade is a research order, not a valuation.',
  cprj:'DCAD 2026 roll. Independent = not owned by a hospital or health system. Bulk buy = one independent owner holds 2+ suites.',
@@ -22,18 +25,21 @@ const NOTE={
  condo:'CoStar sale comp, exported 11/3/2026. Most Texas sales have no disclosed price.',
  bldg:'CoStar sale comp, exported 11/3/2026. Building comps cover only the last 12 months.',
  loans:'SBA loan data as of 9/30/2026. A long term usually means real estate, but the data has no loan purpose. The address is the borrower\'s.',
+ prac:'CMS NPI Registry and CMS clinician groups. A practice location is a building plus suite with at least one independent physician, dentist or other outpatient provider. The name is the group they bill Medicare through; most locations have none and show as Unnamed with their specialty. Owner name match means a provider\'s last name appears in a DCAD owner name on that parcel: a hint that they already own there, to verify.',
  review:'CoStar property (11/3/2026) that is not on the candidate list. The status says why.'};
 const KEY={buys:['Industry','Loan Date','DCAD Deed Date','Est. Price','Suite SF','Est. $/SF','DCAD Owner','Match'],
  condo:['Sale Date','Sale Status','Sale Type','SF','Sale Price','Price / SF','Asking Price','Asking / SF','Secondary Type','Yr Built','Buyer (True)','Seller (True)','Sale Condition','Price Treatment'],
  bldg:['Sale Date','Sale Status','Sale Type','SF','Sale Price','Price / SF','Asking Price','Asking / SF','Secondary Type','Yr Built','Buyer (True)','Seller (True)','Sale Condition','Price Treatment'],
  loans:['Industry','Loan Date','SBA or 7(a) Loan','504 Bank Loan','Est. Project Cost','Term (mo)','Lender','Status'],
  review:['Status vs DCAD','CoStar Type','CoStar Secondary Type','CoStar RBA','DCAD Bldg Class','CoStar True Owner','CoStar Condo'],
+ prac:['Address','Suite','City','Providers at Location','Physicians','Dentists','Other Outpatient','Main Specialty','CMS Group Size','Building Setting','DCAD Owner Name Match'],
  cprj:['Address','City','Suites','Medical Suites','Independent Medical Suites','Hospital-owned Suites','Largest Independent Owner','Suites Held by Largest Owner','Bulk Buy','Latest Deed'],
  list:['Property Address','City','Property Type','Secondary Type','Building Class','RBA','Condo','For Sale Price Per SF','Percent Leased','Year Built','True Owner Name']};
 const STATUS=[['','No status',''],['short','Shortlist','#22c55e'],['contact','Contacted','#38bdf8'],['talk','In talks','#a855f7'],['pass','Pass','#64748b']];
 const SCOL=Object.fromEntries(STATUS.map(s=>[s[0],s[2]]));
 let H,P,R,rPriv,rCtx,sel=null,ctx=null,shown=25,list=[],stats=[],nav=[],cur=null,areaLabels=null,asort='score';
-let filt={status:'active',listed:false,med:false,chg:false};
+let filt={status:'active',listed:false,med:false,chg:false,tier:'all'};
+let lastArea=-1,hov=null,blist=[],bshown=50,bfilt={named:false,own:false,cand:false},autoPrac=false;
 const num=v=>v==null||v===''?'':Number(v).toLocaleString('en-US');
 const money=v=>v==null||v===''?'':'$'+Math.round(v).toLocaleString('en-US');
 function compSub(f){const p=f['Price / SF']?`$${num(Math.round(f['Price / SF']))}/SF sold`:f['Asking / SF']?`$${num(f['Asking / SF'])}/SF asking`:'no price';return [f['City'],f['Sale Date'],p].filter(Boolean).join(' · ')}
@@ -76,7 +82,12 @@ function score(s){const o=R.opts,wo=norm('own'),wf=norm('fit'),wd=norm('dem'),p=
   const dem=wd.prac*s.pp+wd.sba*s.ps+wd.comp*(1-s.pc);
   return {own,fit,dem,total:Math.round(100*(p.own*own+p.fit*fit+p.dem*dem))}}
 const gradeOf=v=>v>=R.opts.gradeA?'A':v>=R.opts.gradeB?'B':'C';
-function rescore(){P.layers.cand.forEach(it=>{const r=score(it.s);it._sc=r.total;it._p=r;it._g=gradeOf(r.total);
+// Score if every unknown scored input came back worst, and best (bits in s.u: 1 no deed date, 2 parking unknown, 4 stories unknown).
+// Same math as score_range() in pipeline/07_targets.py.
+function range(s){const u=s.u||0;if(!(u&7))return null;const o=R.opts,lo=Object.assign({},s),hi=Object.assign({},s);
+  if(u&1)hi.yrs=o.holdFull||1;if(u&2){lo.park=0;hi.park=o.parkTarget}if(u&4){lo.st=99;hi.st=1}
+  return [score(lo).total,score(hi).total]}
+function rescore(){P.layers.cand.forEach(it=>{const r=score(it.s);it._sc=r.total;it._p=r;it._g=gradeOf(r.total);it._rng=range(it.s);
   it.f['Score']=r.total;it.f['Grade']=it._g;it.f['Owner Likely to Sell (0-100)']=Math.round(100*r.own);it.f['Building Fit (0-100)']=Math.round(100*r.fit);it.f['Buyer Demand Nearby (0-100)']=Math.round(100*r.dem)})}
 let rT=null;function rerank(){clearTimeout(rT);rT=setTimeout(()=>{saveR();refreshAll();pcts()},150)}
 function pcts(){WGROUPS.forEach(g=>{const w=norm(g);Object.keys(w).forEach(k=>{const e=document.querySelector(`[data-pct="${g}.${k}"]`);if(e)e.textContent=Math.round(100*w[k])+'%'})})}
@@ -144,7 +155,7 @@ function start(data){P=data;
   box.innerHTML=`<div class="priv-box"><b>Deal mode</b><span>Data ${esc(P.built)} · <button class="back" id="p-sync-b">Sync</button> · <button class="back" id="p-lock">Lock</button></span></div>
    <div class="psync" id="p-sync" hidden><p class="priv-note" style="margin:0 0 6px">Your status and notes can follow you between computers and your phone. They are locked with your map key and saved to a private Gist in your GitHub account. On github.com, create a fine-grained or classic token with only the <b>gist</b> permission, then paste it here once on each device.</p>
      <div class="priv-row"><input type="password" id="p-tok" placeholder="GitHub token (gist only)" autocomplete="off" style="flex:1"><button class="back" id="p-tok-save">Save and sync</button><button class="back" id="p-tok-del">Forget</button></div><p class="priv-note" id="p-sync-msg"></p></div>
-   <nav class="psteps" aria-label="Steps"><button data-step="areas">1 · Areas</button><button data-step="bldgs">2 · Buildings</button><button data-step="card" disabled>3 · Brief</button></nav>
+   <nav class="psteps" aria-label="Workspaces"><button data-step="areas">Markets</button><button data-step="bldgs">Acquisitions</button><button data-step="buyers">Buyers</button><button data-step="pipe">Pipeline</button></nav>
    <div class="pctl">
     <label>Radius <input type="range" id="p-rad" min="0.5" max="${P.maxMi||3}" step="0.25" value="${o.radius}"><b id="p-rad-v"></b></label>
     <label>Sales lookback <input type="range" id="p-look" min="1" max="10" step="1" value="${o.lookback}"><b id="p-look-v"></b></label>
@@ -165,8 +176,8 @@ function start(data){P=data;
   $('#p-tok-del').addEventListener('click',()=>{try{localStorage.removeItem('hcm-gh');localStorage.removeItem('hcm-gist')}catch(e){}$('#p-tok').value='';Sync.show('Token removed from this browser. Your notes stay here and in the Gist.')});
   LAYERS.forEach(l=>{const rows=P.layers[l.k];if(!rows)return;
     l.group=L.layerGroup();
-    l.marks=rows.map(it=>{const r=l.k==='cand'?Math.max(4,Math.min(11,3+Math.sqrt((it.f['Bldg SF']||0)/1500))):l.k==='cprj'?7:5;
-      const m=L.circleMarker([it.lat,it.lon],{renderer:rPriv,pane:'priv',radius:r,color:'#fff',weight:1.2,fillColor:l.color,fillOpacity:.92});
+    l.marks=rows.map(it=>{const r=l.k==='cand'?Math.max(4,Math.min(11,3+Math.sqrt((it.f['Bldg SF']||0)/1500))):l.k==='cprj'?7:l.k==='prac'?3.5:5;
+      const m=L.circleMarker([it.lat,it.lon],{renderer:rPriv,pane:'priv',radius:r,color:'#0B1017',weight:1,fillColor:l.color,fillOpacity:.92});
       m._it=it;m._l=l;m._r=r;it._m=m;it._l=l;
       m.bindTooltip(()=>tip(l,it),{className:'tip',direction:'top',offset:[0,-6]});
       m.on('click',ev=>{L.DomEvent.stop(ev);open(it,{from:'map'})});return m});
@@ -185,13 +196,13 @@ function start(data){P=data;
   look.addEventListener('input',()=>{R.opts.lookback=+look.value;syncCtl();rerank()});
   [['p-smin','sizeMin'],['p-smax','sizeMax']].forEach(([id,k])=>$('#'+id).addEventListener('change',e=>{const v=parseFloat(e.target.value);if(isFinite(v)){R.opts[k]=v;rerank()}}));
   box.querySelectorAll('[data-b]').forEach(c=>c.addEventListener('change',()=>{R.buyers[c.dataset.b]=c.checked?1:0;rerank()}));
-  box.querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click',()=>{const s=b.dataset.step;if(s==='areas')renderAreas();else if(s==='bldgs')renderBldgs(nav.area??-1)}));
+  box.querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click',()=>{const s=b.dataset.step;if(s==='areas')renderAreas();else if(s==='bldgs')renderBldgs(lastArea);else if(s==='buyers')renderBuyers(lastArea);else renderPipe()}));
   $('#p-sheet').addEventListener('click',openSheet);$('#p-csv').addEventListener('click',exportCSV);
   document.addEventListener('keydown',onKey);
   H.searchProviders=H.searchProviders||[];
   H.searchProviders.push(q=>{const n=q.toUpperCase().trim();if(n.length<3)return [];const out=[];
     for(const l of LAYERS)for(const it of P.layers[l.k]||[]){if(out.length>=8)break;const f=it.f;
-      const hay=[f['Address'],f['Owner'],f['Owner 2'],f['Property Name'],f['CoStar True Owner'],f['CoStar Name'],f['Borrower'],f['Borrower Address'],f['Project'],f['Property Address'],f['Largest Independent Owner']].filter(Boolean).join(' ').toUpperCase();
+      const hay=[f['Address'],f['Owner'],f['Owner 2'],f['Property Name'],f['CoStar True Owner'],f['CoStar Name'],f['Borrower'],f['Borrower Address'],f['Project'],f['Property Address'],f['Largest Independent Owner'],f['Practice']].filter(Boolean).join(' ').toUpperCase();
       if(hay.includes(n))out.push({kind:l.label+(l.k==='cand'?` · grade ${it._g}`:''),label:l.name(f),sub:l.sub(f),lat:it.lat,lon:it.lon,go:()=>open(it,{fly:true})})}
     P.areas.forEach((a,i)=>{if(out.length<8&&(a.n+' '+a.short).toUpperCase().includes(n))out.unshift({kind:'Area',label:a.n,sub:a.short,lat:a.pts[0][0],lon:a.pts[0][1],go:()=>renderBldgs(i,true)})});
     return out});
@@ -208,7 +219,7 @@ function onPublicView(){const st=H.state;if(!P||st.view==='priv')return;
   if(st.view==='overview'){renderAreas();return}
   if(st.view==='hosp'){const hn=H.D.hospitals[st.hosp].n;const a=P.areas.findIndex(x=>x.hosp.includes(hn));renderBldgs(a,false)}}
 function refreshAll(){rescore();computeStats();drawAreas();rerender()}
-function rerender(){if(!P)return;if(nav.v==='areas')renderAreas(true);else if(nav.v==='bldgs')renderBldgs(nav.area,false,true);else{applyScope();if(cur&&H.state.view==='priv')openCard(cur,{keep:true,quiet:true})}}
+function rerender(){if(!P)return;if(nav.v==='areas')renderAreas(true);else if(nav.v==='bldgs')renderBldgs(nav.area,false,true);else if(nav.v==='buyers')renderBuyers(nav.area,false,true);else if(nav.v==='pipe')renderPipe();else{applyScope();if(cur&&H.state.view==='priv')openCard(cur,{keep:true,quiet:true})}}
 
 // ---------- areas: where to hunt ----------
 const dIn=(it,a)=>{if(!it.ad)return null;for(const x of it.ad)if(x[0]===a)return x[1];return null};
@@ -232,18 +243,19 @@ function drawAreas(){const {map,ringLayers,D,esc,MI}=H;const r=R.opts.radius;
   if(areaLabels)map.removeLayer(areaLabels);areaLabels=L.layerGroup().addTo(map);
   P.areas.forEach((a,i)=>{const s=stats[i],lat=Math.max(...a.pts.map(p=>p[0]));
     // the hospital names are already on the map; merged areas also get their area name
-    const m=L.marker([lat,a.pts[0][1]],{pane:'priv',icon:L.divIcon({className:'alab',html:`<span class="ag" style="background:${ACOL[s.grade]}" title="Area grade">${s.grade}</span>${a.hosp.length>1?esc(a.n):''}`,iconSize:null}),keyboard:false});
+    const m=L.marker([lat,a.pts[0][1]],{pane:'priv',icon:L.divIcon({className:'alab',html:`<span class="ag" style="${GBG(ACOL,s.grade)}" title="Area grade">${s.grade}</span>${a.hosp.length>1?esc(a.n):''}`,iconSize:null}),keyboard:false});
     m.on('click',()=>renderBldgs(i,true));areaLabels.addLayer(m)})}
-function goStep(s){$$('.psteps [data-step]').forEach(b=>{b.classList.toggle('on',b.dataset.step===s);if(b.dataset.step==='card')b.disabled=!cur})}
+function goStep(s){if(s==='card'){const b=nav.back&&nav.back.v;s=cur&&cur._l.k==='prac'?'buyers':b==='pipe'||b==='buyers'?b:'bldgs'}
+  $$('.psteps [data-step]').forEach(b=>b.classList.toggle('on',b.dataset.step===s))}
 function areaWhy(s){return `${plural(s.prac,'practice location')} · ${plural(s.sup,'independent medical suite')} (${s.sup?num(Math.round(s.ratio))+' practices per suite':'no independent medical suites'})`}
 function salesWhy(s){return `Last ${plural(R.opts.lookback,'year')}: ${plural(s.deeds,'suite deed')} (DCAD), ${plural(s.comps,'condo sale')} (CoStar), ${plural(s.sba,'SBA suite purchase')}`}
-function renderAreas(keepMap){const {esc}=H;nav={v:'areas'};cur=null;clearCard();H.state.view='priv';
+function renderAreas(keepMap){const {esc}=H;leaveBuyers();nav={v:'areas'};cur=null;clearCard();hover(null);H.state.view='priv';
   const order=stats.slice().sort((a,b)=>asort==='prac'?b.prac-a.prac:asort==='ratio'?b.ratio-a.ratio:asort==='sales'?(b.deeds+b.comps+b.sba)-(a.deeds+a.comps+a.sba):asort==='bldg'?(b.g.A*1000+b.g.B)-(a.g.A*1000+a.g.B):b.score-a.score);
-  $('#view').innerHTML=`<div class="phead2"><div class="eyebrow">Step 1 of 3</div><h2>Where to hunt</h2>
+  $('#view').innerHTML=`<div class="phead2"><div class="eyebrow">Markets</div><h2>Where to hunt</h2>
     <p class="sub">${P.areas.length} hospital areas within ${R.opts.radius} mi. Graded on practices per independent medical condo suite and proof that suites sell. Overlapping hospitals are merged into one area.</p></div>
    <div class="priv-row" style="margin-top:8px"><span>Sort</span><select id="p-asort"><option value="score">Area grade</option><option value="ratio">Practices per suite</option><option value="prac">Practices</option><option value="sales">Sales proof</option><option value="bldg">A and B buildings</option></select>
     <button class="back" id="p-board">Full scoreboard</button><button class="back" id="p-allb">Best buildings in all areas</button></div>
-   <div class="alist">${order.map(s=>{const a=P.areas[s.i];return `<button class="arow" data-a="${s.i}"><span class="ag big" style="background:${ACOL[s.grade]}">${s.grade}</span>
+   <div class="alist">${order.map(s=>{const a=P.areas[s.i];return `<button class="arow" data-a="${s.i}"><span class="ag big" style="${GBG(ACOL,s.grade)}">${s.grade}</span>
      <span class="atx"><b>${esc(a.n)}</b>${a.hosp.length>1?`<small>${esc(a.short)}</small>`:''}<span>${areaWhy(s)}</span><span>${salesWhy(s)}</span>
      <span>Buildings that pass your screens: <b class="gA">${s.g.A} A</b> · <b class="gB">${s.g.B} B</b> · ${s.g.C} C${s.list?` · ${plural(s.list,'property','properties')} for sale`:''}${s.bulk?` · ${plural(s.bulk,'condo project')} with a bulk-buy owner`:''}</span></span><em>${s.score}</em></button>`}).join('')}</div>
    <p class="note" style="margin-top:12px">Practice locations = separate doctor, dentist or therapy offices (building + suite) in buildings not owned by a hospital, CMS NPI Registry ${esc(P.npiAsOf||'')}. Suites and deeds: DCAD 2026 roll. Condo sales: CoStar 11/3/2026. SBA: 9/30/2026. Area score = percentile among the ${P.areas.length} areas, weighted in Grading settings. Medical-adjacent buyers (labs, imaging, med spas) are not in the NPI data yet.</p>`;
@@ -266,54 +278,113 @@ function openBoard(){const {esc}=H;const s=$('#sheet');
 
 // ---------- buildings: what to buy there ----------
 function screens(it){const o=R.opts,s=it.s;return s.sf>=o.sizeMin&&s.sf<=o.sizeMax&&(!(s.st>0)||s.st<=o.maxStories)&&!(o.noRetail&&s.use==='Retail')}
-function passes(it,ignoreChips){const st=stat(it);
+function passes(it,ignoreChips,skipTier){const st=stat(it);
   if(!screens(it))return false;
   if(!ignoreChips){if(filt.status==='active'&&st==='pass')return false;if(filt.status==='short'&&st!=='short')return false;if(filt.status==='any'&&!st&&!note(it).n)return false;
-    if(filt.listed&&!it.s.sale)return false;if(filt.med&&it.s.use!=='Medical office')return false;if(filt.chg&&!(it.fl&&it.fl.length))return false}
+    if(filt.listed&&!it.s.sale)return false;if(filt.med&&it.s.use!=='Medical office')return false;if(filt.chg&&!(it.fl&&it.fl.length))return false;if(!skipTier&&!tierOK(it,filt.tier))return false}
   return mtp('cand',it)}
-function renderBldgs(a,fly,keep){const {esc}=H;nav={v:'bldgs',area:a};cur=null;clearCard();H.state.view='priv';
-  list=P.layers.cand.filter(it=>inArea(it,a)&&passes(it)).sort((x,y)=>y._sc-x._sc||(dIn(x,a)??9)-(dIn(y,a)??9));
+// tiers: a label and a filter (use plus CoStar % leased; a range where occupancy is unknown). Never part of the score.
+const TOPT=[['all','All tiers'],['12','Tiers 1 and 2'],['1','Tier 1 · Full medical'],['2','Tier 2 · Mostly leased medical'],['3','Tier 3 · Medical with vacancy'],['13','Medical, occupancy unknown'],['4','Tier 4 · Office with income'],['5','Tier 5 · Mostly empty office'],['45','Office, occupancy unknown'],['0','No tier (retail, other)']];
+const TSHORT={1:'Tier 1',2:'Tier 2',3:'Tier 3',13:'Tier 1 to 3',4:'Tier 4',5:'Tier 5',45:'Tier 4 or 5',0:'No tier'};
+const tierOK=(it,v)=>v==='all'||it.s.tier==null||(v==='12'?it.s.tier===1||it.s.tier===2:String(it.s.tier)===v);
+const tshort=it=>TSHORT[it.s.tier]||'';
+function kpis(rows){return `<div class="pkpi">${rows.map(([n,l,gold])=>`<div><b${gold?' class="gold"':''}>${num(n)}</b><span>${l}</span></div>`).join('')}</div>`}
+function areaSel(a){return `<select id="p-area" aria-label="Area"><option value="-1">All areas</option>${P.areas.map((x,i)=>`<option value="${i}"${i===a?' selected':''}>${H.esc(x.n)}</option>`).join('')}</select>`}
+function nearestMi(it,a){if(a>=0)return dIn(it,a);const ds=(it.ad||[]).map(z=>z[1]);return ds.length?Math.min(...ds):null}
+function brow(it,i,a,extra){const {esc}=H,x=STATUS.find(y=>y[0]===stat(it)),d=nearestMi(it,a),ts=tshort(it);
+  return `<button class="row prow" data-r="${i}"><span class="row-name"><small class="ptier${it._g==='A'?' gold':''}">${it._g==='A'?'Priority':''}${it._g==='A'&&ts?' · ':''}${esc(ts)}</small>${esc(it.f['Address'])}<small> ${esc(it.f['City'])}${d!=null?` · ${d.toFixed(2)} mi`:''}</small>${x&&x[0]?`<em class="spill" style="border-color:${x[2]};color:${x[2]}">${x[1]}</em>`:''}${(it.fl||[]).map(fl=>`<em class="spill chg">${esc(fl)}</em>`).join('')}</span><span class="row-num"><span class="gbadge" style="${GBG(GCOL,it._g)}">${it._g}</span><small>${it._sc}</small></span><span class="row-meta">${extra!=null?extra:chips(it.f,4)}</span></button>`}
+// a row in a list and its dot on the map point at each other
+function hover(it){if(hov){H.map.removeLayer(hov);hov=null}if(it)hov=L.circleMarker([it.lat,it.lon],{renderer:rCtx,pane:'ctx',radius:14,color:GCOL.A,weight:2,fill:false,interactive:false}).addTo(H.map)}
+function wireRows(rows){$$('[data-r]').forEach(bt=>{const it=rows[+bt.dataset.r];bt.addEventListener('click',()=>{hover(null);open(it,{fly:true})});bt.addEventListener('mouseenter',()=>hover(it));bt.addEventListener('mouseleave',()=>hover(null))})}
+function renderBldgs(a,fly,keep){const {esc}=H;leaveBuyers();nav={v:'bldgs',area:a};lastArea=a;cur=null;clearCard();hover(null);H.state.view='priv';
+  const base=P.layers.cand.filter(it=>inArea(it,a)&&passes(it,false,true));
+  list=base.filter(it=>tierOK(it,filt.tier)).sort((x,y)=>y._sc-x._sc||(dIn(x,a)??9)-(dIn(y,a)??9));
   if(!keep)shown=R.opts.top;
   const s=a>=0?stats[a]:null,ar=a>=0?P.areas[a]:null,cnt={A:0,B:0,C:0};list.forEach(it=>cnt[it._g]++);
-  $('#view').innerHTML=`<div class="pnav"><button class="back" id="bk">← All areas</button></div>
-   <div class="phead2"><div class="eyebrow">Step 2 of 3 · within ${R.opts.radius} mi</div>
-    <h2>${s?`<span class="ag big" style="background:${ACOL[s.grade]}">${s.grade}</span> `:''}${esc(ar?ar.n:'All areas')}</h2>${ar&&ar.hosp.length>1?`<p class="sub">${esc(ar.short)}</p>`:''}
+  $('#view').innerHTML=`<div class="phead2"><div class="eyebrow">Acquisitions · within ${R.opts.radius} mi</div>
+    <h2>${s?`<span class="ag big" style="${GBG(ACOL,s.grade)}">${s.grade}</span> `:''}${esc(ar?ar.n:'All areas')}</h2>${ar&&ar.hosp.length>1?`<p class="sub">${esc(ar.short)}</p>`:''}
     ${s?`<p class="sub">${areaWhy(s)}.<br>${salesWhy(s)}.</p>`:''}</div>
-   <div class="priv-row" style="margin-top:8px"><select id="p-status" aria-label="Status"><option value="active">Hide passed</option><option value="all">All statuses</option><option value="short">Shortlist only</option><option value="any">Anything I've marked</option></select>
+   ${kpis([[list.length,'Buildings'],[cnt.A,'Priority (grade A)',1],[list.filter(it=>stat(it)==='short').length,'Shortlisted']])}
+   <div class="priv-row" style="margin-top:10px">${areaSel(a)}<select id="p-tier" aria-label="Conversion tier">${TOPT.map(([v,l])=>`<option value="${v}">${l} (${base.filter(it=>tierOK(it,v)).length})</option>`).join('')}</select></div>
+   <div class="priv-row" style="margin-top:6px"><select id="p-status" aria-label="Status"><option value="active">Hide passed</option><option value="all">All statuses</option><option value="short">Shortlist only</option><option value="any">Anything I've marked</option></select>
     <label class="chip"><input type="checkbox" id="p-listed"${filt.listed?' checked':''}>Listed for sale</label><label class="chip"><input type="checkbox" id="p-med"${filt.med?' checked':''}>Medical office</label><label class="chip"><input type="checkbox" id="p-chg"${filt.chg?' checked':''}>Changed since last refresh</label></div>
    <div class="priv-row legend2">${['A','B','C'].map(g=>`<span><i class="dot" style="background:${GCOL[g]}"></i>${g} · ${cnt[g]}</span>`).join('')}${STATUS.slice(1,4).map(x=>`<span><i class="dot" style="background:transparent;border:2px solid ${x[2]}"></i>${x[1]}</span>`).join('')}</div>
    <div class="list priv-rank"><div class="list-head"><span>Best ${Math.min(shown,list.length)} of ${num(list.length)} buildings</span><span>Grade</span></div>
-   ${list.length?'':'<p class="priv-note">No buildings pass your screens here. Try a wider radius or size range.</p>'}
-   ${list.slice(0,shown).map((it,i)=>{const x=STATUS.find(y=>y[0]===stat(it));const d=a>=0?dIn(it,a):Math.min(...it.ad.map(z=>z[1]));
-     return `<button class="row prow" data-r="${i}"><span class="row-name">${esc(it.f['Address'])}<small> ${esc(it.f['City'])} · ${d.toFixed(2)} mi</small>${x&&x[0]?`<em class="spill" style="border-color:${x[2]};color:${x[2]}">${x[1]}</em>`:''}${(it.fl||[]).map(fl=>`<em class="spill chg">${esc(fl)}</em>`).join('')}</span><span class="row-num"><span class="gbadge" style="background:${GCOL[it._g]}">${it._g}</span><small>${it._sc}</small></span><span class="row-meta">${chips(it.f,4)}</span></button>`}).join('')}
-   ${list.length>shown?`<button class="back" id="p-more" style="margin:8px 0">Show ${R.opts.top} more</button>`:''}</div>`;
-  $('#bk').addEventListener('click',()=>renderAreas());
+   ${list.length?'':'<p class="priv-note">No buildings pass your screens here. Try another tier, a wider radius or a different size range.</p>'}
+   ${list.slice(0,shown).map((it,i)=>brow(it,i,a)).join('')}
+   ${list.length>shown?`<button class="back" id="p-more" style="margin:8px 0">Show ${R.opts.top} more</button>`:''}</div>
+   <p class="note" style="margin-top:12px">Tier = building use plus CoStar's % leased (broker-reported, 11/3/2026). Where CoStar has no usable record the tier stays a range. It is a label and a filter, not part of the grade. The size range above still applies to every tier.</p>`;
+  $('#p-area').addEventListener('change',e=>renderBldgs(+e.target.value,true));
+  $('#p-tier').value=filt.tier;$('#p-tier').addEventListener('change',e=>{filt.tier=e.target.value;renderBldgs(a,false)});
   $('#p-status').value=filt.status;$('#p-status').addEventListener('change',e=>{filt.status=e.target.value;renderBldgs(a,false)});
   [['p-listed','listed'],['p-med','med'],['p-chg','chg']].forEach(([id,k])=>$('#'+id).addEventListener('change',e=>{filt[k]=e.target.checked;renderBldgs(a,false)}));
-  $$('[data-r]').forEach(bt=>bt.addEventListener('click',()=>open(list[+bt.dataset.r],{fly:true})));
+  wireRows(list);
   const more=$('#p-more');if(more)more.addEventListener('click',()=>{shown+=R.opts.top;renderBldgs(a,false,true)});
   applyScope();goStep('bldgs');if(fly)fitAreas(a)}
+
+// ---------- buyers: practice locations that could buy a suite ----------
+function pracSub(f){return [[f['Address'],f['Suite']?'Ste '+f['Suite']:''].filter(Boolean).join(' '),plural(f['Providers at Location']||0,'provider'),f['Main Specialty']].filter(Boolean).join(' · ')}
+function layerOn(k,on){const c=document.querySelector(`input[data-l="${k}"]`);if(c&&c.checked!==on){c.checked=on;c.dispatchEvent(new Event('change'))}}
+function leaveBuyers(){if(autoPrac){autoPrac=false;layerOn('prac',false)}}
+function pracOK(it){const f=it.f,b=R.buyers;return !!((b.ph&&f['Physicians'])||(b.dn&&f['Dentists'])||(b.ot&&f['Other Outpatient']))}
+function renderBuyers(a,fly,keep){const {esc}=H;nav={v:'buyers',area:a};lastArea=a;cur=null;clearCard();hover(null);H.state.view='priv';
+  const pc=document.querySelector('input[data-l="prac"]');if(pc&&!pc.checked){autoPrac=true;layerOn('prac',true)}
+  const all=(P.layers.prac||[]).filter(it=>inArea(it,a)&&pracOK(it)&&mtp('prac',it));
+  blist=all.filter(it=>(!bfilt.named||!/^Unnamed/.test(it.f['Practice']))&&(!bfilt.own||it.f['DCAD Owner Name Match'])&&(!bfilt.cand||it.f['Building Setting']==='Ranked building'))
+    .sort((x,y)=>y.f['Providers at Location']-x.f['Providers at Location']||String(x.f['Practice']).localeCompare(String(y.f['Practice'])));
+  if(!keep)bshown=50;const ar=a>=0?P.areas[a]:null;
+  $('#view').innerHTML=`<div class="phead2"><div class="eyebrow">Buyers · within ${R.opts.radius} mi</div><h2>${esc(ar?ar.n:'All areas')}</h2>
+    <p class="sub">Independent practice locations. Each one is a possible suite buyer; none has been asked. Buyer types follow the checkboxes above.</p></div>
+   ${kpis([[all.length,'Practice locations'],[all.filter(it=>it.f['DCAD Owner Name Match']).length,'Owner name match'],[all.filter(it=>it.f['Building Setting']==='Ranked building').length,'In ranked buildings']])}
+   <div class="priv-row" style="margin-top:10px">${areaSel(a)}</div>
+   <div class="priv-row" style="margin-top:6px"><label class="chip"><input type="checkbox" id="b-named"${bfilt.named?' checked':''}>Has a practice name</label><label class="chip"><input type="checkbox" id="b-own"${bfilt.own?' checked':''}>Owner name match</label><label class="chip"><input type="checkbox" id="b-cand"${bfilt.cand?' checked':''}>In a ranked building</label></div>
+   <div class="list priv-rank"><div class="list-head"><span>${num(Math.min(bshown,blist.length))} of ${num(blist.length)} practice locations</span><span>Providers</span></div>
+   ${blist.length?'':'<p class="priv-note">No practice locations match here.</p>'}
+   ${blist.slice(0,bshown).map((it,i)=>{const f=it.f,d=nearestMi(it,a);
+     return `<button class="row prow" data-r="${i}"><span class="row-name">${esc(f['Practice'])}<small> ${esc(f['Address'])}${f['Suite']?' Ste '+esc(f['Suite']):''} · ${esc(f['City'])}${d!=null?` · ${d.toFixed(2)} mi`:''}</small></span><span class="row-num">${f['Providers at Location']}</span><span class="row-meta">${[f['Main Specialty'],f['Building Setting'],f['DCAD Owner Name Match']?'Owner name match: '+f['DCAD Owner Name Match']:''].filter(Boolean).map(c=>`<span class="pchip">${esc(c)}</span>`).join('')}</span></button>`}).join('')}
+   ${blist.length>bshown?`<button class="back" id="p-more" style="margin:8px 0">Show 50 more</button>`:''}</div>
+   <p class="note" style="margin-top:12px">${esc(NOTE.prac)} Source dates: NPI ${esc(P.npiAsOf||'')}, DCAD 2026 roll.</p>`;
+  $('#p-area').addEventListener('change',e=>renderBuyers(+e.target.value,true));
+  [['b-named','named'],['b-own','own'],['b-cand','cand']].forEach(([id,k])=>$('#'+id).addEventListener('change',e=>{bfilt[k]=e.target.checked;renderBuyers(a,false)}));
+  wireRows(blist);
+  const more=$('#p-more');if(more)more.addEventListener('click',()=>{bshown+=50;renderBuyers(a,false,true)});
+  applyScope();goStep('buyers');if(fly)fitAreas(a)}
+
+// ---------- pipeline: the buildings you marked, furthest along first (the same five statuses, no new stages) ----------
+function renderPipe(){const {esc}=H;leaveBuyers();nav={v:'pipe'};cur=null;clearCard();hover(null);H.state.view='priv';
+  const ord={talk:0,contact:1,short:2,'':3,pass:4},c=k=>list.filter(it=>stat(it)===k).length;
+  list=P.layers.cand.filter(it=>note(it).s||note(it).n).sort((x,y)=>ord[stat(x)]-ord[stat(y)]||y._sc-x._sc);
+  let last=null;
+  $('#view').innerHTML=`<div class="phead2"><div class="eyebrow">Pipeline</div><h2>Buildings you have marked</h2>
+    <p class="sub">Every building with a status or a note, furthest along first. Set the status on a building's card.</p></div>
+   ${kpis([[c('short'),'Shortlisted'],[c('contact'),'Contacted'],[c('talk'),'In talks']])}
+   <div class="priv-row" style="margin-top:10px"><button class="back" id="p-csv2">Export this list (CSV)</button></div>
+   <div class="list priv-rank">${list.length?'':'<p class="priv-note">Nothing marked yet. Open a building under Acquisitions and set Shortlist, Contacted, In talks or Pass.</p>'}
+   ${list.map((it,i)=>{const s=stat(it),n=note(it),lab=s?STATUS.find(x=>x[0]===s)[1]:'Notes only';const hd=s!==last?`<div class="list-head"><span>${lab}</span><span>Grade</span></div>`:'';last=s;
+     return hd+brow(it,i,-1,n.n?`<span class="pnote">${esc(n.n.slice(0,140))}</span>`:null)}).join('')}</div>`;
+  $('#p-csv2').addEventListener('click',exportCSV);wireRows(list);applyScope();goStep('pipe')}
 function chips(f,n){return String(f['Why']||'').split(' · ').slice(0,n).map(c=>`<span class="pchip">${H.esc(c)}</span>`).join('')}
 
 // ---------- map: what is drawn follows the step you are on ----------
 const mt=(k,it)=>H.mtStyle?H.mtStyle(k,it):null;
 const mtp=(k,it)=>!H.mtPass||H.mtPass(k,it);
-function applyScope(){const a=nav.v==='bldgs'?nav.area:nav.v==='card'&&nav.area!=null?nav.area:-1;
+function applyScope(){const a=nav.v==='bldgs'||nav.v==='buyers'?nav.area:nav.v==='card'&&nav.area!=null?nav.area:-1;
   LAYERS.forEach(l=>{if(!l.group)return;l.group.clearLayers();
-    const keep=l.k==='cand'?(nav.v==='bldgs'||nav.v==='card'?list:P.layers.cand.filter(it=>inArea(it,-1)&&passes(it))):P.layers[l.k].filter(it=>inArea(it,a)&&mtp(l.k,it));
+    const keep=l.k==='cand'?(nav.v==='bldgs'||nav.v==='card'||nav.v==='pipe'?list:P.layers.cand.filter(it=>inArea(it,-1)&&passes(it))):P.layers[l.k].filter(it=>inArea(it,a)&&mtp(l.k,it)&&(l.k!=='prac'||pracOK(it)));
     keep.forEach(it=>it._m&&l.group.addLayer(it._m))});
   sizeDots()}
 function tip(l,it){const {esc}=H,f=it.f;
   if(l.k!=='cand')return `<b>${esc(l.name(f))}</b><br>${esc(l.sub(f))}`;
   const s=STATUS.find(x=>x[0]===stat(it));
-  return `<b>Grade ${it._g} · ${esc(f['Address'])}</b><br>Score ${it._sc} · ${esc(f['Use'])} · ${num(f['Bldg SF'])} SF${s&&s[0]?` · <span style="color:${s[2]}">${s[1]}</span>`:''}`}
-function styleCand(it){const m=it._m;if(!m)return;const s=stat(it),z=H.map.getZoom(),o=mt('cand',it)||{};
-  m.setStyle({fillColor:o.fill||GCOL[it._g]||'#94a3b8',color:s?SCOL[s]:'#fff',weight:s?(z<12?2:3):(z<12?.6:1.2),fillOpacity:(s==='pass'?.3:.92)*(o.op??1),opacity:o.op??1})}
+  return `<b>Grade ${it._g} · ${esc(f['Address'])}</b><br>Score ${it._sc} · ${esc(tshort(it)||f['Use'])} · ${num(f['Bldg SF'])} SF${s&&s[0]?` · <span style="color:${s[2]}">${s[1]}</span>`:''}`}
+function styleCand(it){const m=it._m;if(!m)return;const s=stat(it),z=H.map.getZoom(),o=Object.assign({},mt('cand',it));
+  if(nav.v==='card'&&cur&&cur!==it)o.op=(o.op??1)*.35;      // with a card open, everything else steps back
+  m.setStyle({fillColor:o.fill||GCOL[it._g]||'#94a3b8',color:s?SCOL[s]:'#0B1017',weight:s?(z<12?2:3):(z<12?.6:1),fillOpacity:(s==='pass'?.3:.92)*(o.op??1),opacity:o.op??1})}
 function sizeDots(){const z=H.map.getZoom();LAYERS.forEach(l=>(l.marks||[]).forEach(m=>{
   const it=m._it,lo=z<12,mid=z<13.5,o=mt(l.k,it)||{};
-  const r=l.k!=='cand'?(lo?3:mid?4:m._r):lo?(it._g==='A'?5:it._g==='B'?3.5:2.2):mid?Math.max(3.5,m._r*.7):m._r;
+  const r=l.k!=='cand'?(lo?Math.min(3,m._r):mid?Math.min(4,m._r):m._r):lo?(it._g==='A'?5:it._g==='B'?3.5:2.2):mid?Math.max(3.5,m._r*.7):m._r;
   m.setRadius(o.r!=null?o.r*(lo?.6:mid?.8:1):r);
-  if(l.k==='cprj'){const bulk=it.f['Bulk Buy']!=='No';m.setStyle({fillColor:o.fill||l.color,fillOpacity:.92*(o.op??1),opacity:o.op??1,color:bulk?'#111':'#fff',weight:bulk?3:1.2,dashArray:bulk?'3 2':null})}
+  if(l.k==='cprj'){const bulk=it.f['Bulk Buy']!=='No';m.setStyle({fillColor:o.fill||l.color,fillOpacity:.92*(o.op??1),opacity:o.op??1,color:bulk?'#E4E9F0':'#0B1017',weight:bulk?2.5:1,dashArray:bulk?'3 2':null})}
   else if(l.k!=='cand')m.setStyle({fillColor:o.fill||l.color,fillOpacity:.92*(o.op??1),opacity:o.op??1})}));P.layers.cand.forEach(styleCand)}
 
 // ---------- the building card ----------
@@ -322,14 +393,15 @@ function open(it,o){if(it._l.k==='cand')openCard(it,o);else openOther(it,o)}
 function prep(it,o){const {map}=H;o=o||{};
   if(!o.keep){if(nav.v!=='card')nav={v:'card',back:nav,area:nav.v==='bldgs'?nav.area:nav.area??null};}
   cur=it;H.clearSel();clearCard();H.state.view='priv';
-  if(it.g)sel=L.polygon(it.g.map(H.decode),{renderer:rPriv,pane:'priv',color:'#fff',weight:3,dashArray:'4 3',fill:false,interactive:false}).addTo(map);
+  if(it.g)sel=L.polygon(it.g.map(H.decode),{renderer:rPriv,pane:'priv',color:GCOL.A,weight:2.5,fill:false,interactive:false}).addTo(map);
   ctx=L.layerGroup().addTo(map);
-  ctx.addLayer(L.circleMarker([it.lat,it.lon],{renderer:rCtx,pane:'ctx',radius:16,color:'#fff',weight:2,fill:false,interactive:false}));
+  ctx.addLayer(L.circleMarker([it.lat,it.lon],{renderer:rCtx,pane:'ctx',radius:16,color:GCOL.A,weight:2,fill:false,interactive:false}));
   if(o.fly)map.flyTo([it.lat,it.lon],Math.max(map.getZoom(),16.5),{duration:.6});
-  else if(!o.quiet&&!map.getBounds().pad(-.15).contains([it.lat,it.lon]))map.panTo([it.lat,it.lon])}
+  else if(!o.quiet&&!map.getBounds().pad(-.15).contains([it.lat,it.lon]))map.panTo([it.lat,it.lon]);
+  P.layers.cand.forEach(styleCand)}
 function openCard(it,o){prep(it,o);$('#view').innerHTML=candCard(it);wire(it);goStep('card');if(!(o&&o.quiet)){$('#view').scrollIntoView({block:'start'})}}
 function openOther(it,o){prep(it,o);$('#view').innerHTML=otherCard(it);wire(it);goStep('card')}
-function back(){const b=nav.back;clearCard();cur=null;if(!b||b.v==='areas')renderAreas(true);else renderBldgs(b.area,false,true)}
+function back(){const b=nav.back;clearCard();cur=null;if(!b||b.v==='areas')renderAreas(true);else if(b.v==='buyers')renderBuyers(b.area,false,true);else if(b.v==='pipe')renderPipe();else renderBldgs(b.area??-1,false,true)}
 function step(d){if(!cur||cur._l.k!=='cand')return;const i=list.indexOf(cur);if(i<0)return;const n=list[i+d];if(n)openCard(n,{fly:true,keep:true})}
 function onKey(e){if(H.state.view!=='priv'||nav.v!=='card'||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;
   if(e.key==='ArrowRight'||e.key==='j'){step(1);e.preventDefault()}else if(e.key==='ArrowLeft'||e.key==='k'){step(-1);e.preventDefault()}else if(e.key==='Escape')back()}
@@ -349,33 +421,54 @@ function evidence(it){const cut=cutoff();return {
   loans:nearby(it,'loans',1,4),bldg:nearby(it,'bldg',1,3),cands:nearby(it,'cand',.5,4,x=>passes(x,true)),cut}}
 function areaOf(it){const r=R.opts.radius;const x=(it.ad||[]).filter(z=>z[1]<=r).sort((a,b)=>a[1]-b[1])[0];return x?{a:x[0],d:x[1]}:null}
 function taxTxt(f){const t=f['DCAD Value Change vs Prior Yr (%)'];return t==null?'':`${t>0?'+':''}${t}% vs prior year (${money(f['DCAD Prior Yr Market Value'])} to ${money(f['DCAD Value'])})`}
-function candCard(it){const {esc}=H,f=it.f,p=it._p,i=list.indexOf(it),s=stat(it),nt=note(it),ao=areaOf(it),ev=evidence(it),ws=norm('parts');
+function ownerLoc(it){const f=it.f,a=it.s.away;return a===2?(f['Owner State']||'Out of state'):a===1?'Texas, outside DFW':f['Owner State']?'Dallas-Fort Worth':''}
+function toVerify(it){const t=it.s.tier,u=it.s.u||0,out=[];
+  if(t===13||t===45)out.push('occupancy (ask for the rent roll)');
+  if(t===1||t===2||t===3||t===13)out.push('who the tenants are and whether they would buy');
+  if(u&1)out.push('how long the owner has held it');if(u&2)out.push('parking');else if(u&8)out.push('the parking count on the aerial');if(u&4)out.push('stories');
+  if(u&16)out.push('for-sale status and true owner (no usable CoStar record)');
+  out.push('that zoning allows medical use');return out}
+function pracList(it){const {esc}=H,pr=it.pr||[];if(!pr.length)return '<p class="priv-note">None found in the NPI Registry.</p>';
+  return pr.map(x=>`<div class="prx"><span><b>${esc(x[0])}</b><small>${esc([x[2],plural(x[1],'provider'),x[3]?'Ste '+x[3]:''].filter(Boolean).join(' · '))}</small></span><em>${[x[4]?'':'Hospital-employed',x[5]?'Owner name match':''].filter(Boolean).join(' · ')}</em></div>`).join('')}
+function candCard(it){const {esc}=H,f=it.f,p=it._p,i=list.indexOf(it),s=stat(it),nt=note(it),ao=areaOf(it),ev=evidence(it),ws=norm('parts'),rg=it._rng,u=it.s.u||0;
   [...ev.sales,...ev.buys,...ev.list,...ev.proj].forEach(o=>ctx.addLayer(L.circleMarker([o.x.lat,o.x.lon],{renderer:rCtx,pane:'ctx',radius:9,color:o.l.color,weight:2,fill:false,interactive:false})));
-  ctx.addLayer(L.circle([it.lat,it.lon],{renderer:rCtx,pane:'ctx',radius:H.MI/2,color:'#fff',weight:1,dashArray:'3 5',fill:false,interactive:false}));
-  const leased=f['CoStar % Leased'],cs=f['CoStar vs DCAD Size']==='OK',as=ao?stats[ao.a]:null;
+  ctx.addLayer(L.circle([it.lat,it.lon],{renderer:rCtx,pane:'ctx',radius:H.MI/2,color:'#94A3B8',weight:1,dashArray:'3 5',fill:false,interactive:false}));
+  const leased=f['CoStar % Leased'],cs=f['CoStar vs DCAD Size']==='OK',as=ao?stats[ao.a]:null,occ=cs&&leased!=null&&leased!=='';
   const flags=[it.s.sale?'Listed for sale':'',...(it.fl||[])].filter(Boolean);
+  const un='<span class="unv">Unverified</span>',ir=(k,v)=>`<div><dt>${k}</dt><dd>${v||un}</dd></div>`;
+  const conf=u&7?'Has gaps':u&24?'Partly estimated':'Known',tv=toVerify(it).join(', '),loc=ownerLoc(it);
   return `<div class="pnav"><button class="back" id="bk">← Back</button>${i>=0?`<span><button class="back" id="p-prev" ${i<1?'disabled':''}>‹ Prev</button> ${i+1} of ${list.length} <button class="back" id="p-next" ${i>=list.length-1?'disabled':''}>Next ›</button></span>`:''}</div>
-   <div class="phead"><div><div class="eyebrow">Step 3 of 3 · ${ao?`${esc(P.areas[ao.a].n)} · ${ao.d.toFixed(2)} mi`:esc(f['Nearest Hospital'])}</div>
-    <h2>${esc(f['Address'])}</h2><p class="sub">${esc([f['Property Name'],f['City']].filter(Boolean).join(' · '))}</p></div>
+   <div class="phead"><div><div class="eyebrow${it._g==='A'?' gold':''}">${it._g==='A'?'Priority acquisition':'Acquisition candidate'} · ${ao?esc(P.areas[ao.a].n):esc(f['Nearest Hospital'])}</div>
+    <h2>${esc(f['Address'])}</h2><p class="sub">${esc([f['Property Name'],f['City'],f['Use']].filter(Boolean).join(' · '))}</p></div>
     <div class="pscore" style="border-color:${GCOL[it._g]}"><b>${it._g}</b><span>score ${it._sc}</span></div></div>
+   ${rg&&rg[0]!==rg[1]?`<p class="priv-note prange">The score could land anywhere from ${rg[0]} to ${rg[1]} once the unknowns are checked.</p>`:''}
    ${flags.length?`<div class="pflags">${flags.map(x=>`<span class="pflag">${esc(x)}</span>`).join('')}</div>`:''}
-   <div class="pbars">${bar('Owner likely to sell',Math.round(100*p.own),'#f472b6')}${bar('Building fit',Math.round(100*p.fit),'#a3e635')}${ws.dem>0?bar('Demand around it',Math.round(100*p.dem),'#38bdf8'):''}</div>
-   <div class="pchips">${chips(f,14)}</div>
+   <div class="pkpi">${[['Building size',`${num(f['Bldg SF'])} SF`],['Hospital distance',ao?`${ao.d.toFixed(2)} mi`:f['Distance (mi)']!=null?`${f['Distance (mi)']} mi`:null],['Occupancy (CoStar)',occ?`${leased}%`:null]].map(([l,v])=>`<div><b${v==null?' class="unv"':''}>${v==null?'Unverified':esc(v)}</b><span>${l}</span></div>`).join('')}</div>
+   <dl class="pintel"><h5>Investment intelligence</h5>${ir('Acquisition tier',esc(f['Conversion Tier']||''))}${ir('Owner',esc([f['Owner'],f['Owner 2']].filter(Boolean).join(' / ')))}${ir('Ownership tenure',u&1?'':`${f['Years Held']} years`)}${ir('Owner location',esc(loc))}
+     ${ir('Buyer demand',`${plural(f['Practice Locations in Bldg']||0,'practice')} inside · ${num(f['Practices within 1/2 mi']||0)} within ½ mi`)}${ir('Data confidence',conf)}</dl>
+   <div class="pnext"><b>To verify</b>${esc(tv.charAt(0).toUpperCase()+tv.slice(1))}.</div>
    <div class="pstat" role="group" aria-label="Status">${STATUS.map(x=>`<button data-s="${x[0]}" aria-pressed="${s===x[0]}" style="${s===x[0]&&x[0]?`background:${x[2]};border-color:${x[2]};color:#111`:''}">${x[1]}</button>`).join('')}</div>
    <textarea id="p-note" rows="2" placeholder="Notes (saved in this browser${Sync.tok()?' and synced':''})">${esc(nt.n||'')}</textarea>${nt.t?`<p class="priv-note" style="margin:2px 0 0">Last updated ${esc(nt.t)}</p>`:''}
    ${links(it)}
+   <h5 class="ph5">Practices inside (possible suite buyers)</h5>${pracList(it)}
+   <details class="more pdet"><summary>Why it grades ${it._g}</summary>
+    <div class="pbars">${bar('Owner likely to sell',Math.round(100*p.own),'#8FA0B3')}${bar('Building fit',Math.round(100*p.fit),'#8FA0B3')}${ws.dem>0?bar('Demand around it',Math.round(100*p.dem),'#8FA0B3'):''}</div>
+    <div class="pchips">${chips(f,14)}</div>
+    ${f['Data Gaps (scored on a default)']?`<p class="priv-note">Scored on a default: ${esc(f['Data Gaps (scored on a default)'])}.</p>`:''}${f['Estimated or Not Checked']?`<p class="priv-note">${esc(f['Estimated or Not Checked'])}.</p>`:''}</details>
+   <details class="more pdet"><summary>Building, owner and area detail</summary>
    <dl class="facts"><h5>Fit for conversion</h5>${kv([['Size',`${num(f['Bldg SF'])} SF${f['Net Leasable SF']?` (${num(f['Net Leasable SF'])} leasable)`:''}`],['Use',f['Use']],['Stories',f['Stories']],
      ['Practices already inside',f['Practice Locations in Bldg']?`${f['Practice Locations in Bldg']} (${f['Physicians in Bldg']} physicians, ${f['Dentists in Bldg']} dentists, ${f['Other Outpatient in Bldg']} other)`:'none found in NPI'],
      ['Parking',[cs&&f['CoStar Parking Ratio']?`${f['CoStar Parking Ratio']}/1,000 SF per CoStar${f['CoStar Parking Spaces']?` (${f['CoStar Parking Spaces']} spaces)`:''}`:'',
        f['Est. Parking/1,000 (land)']!=null&&f['Est. Parking/1,000 (land)']!==''?`about ${f['Est. Parking/1,000 (land)']}/1,000 SF by DCAD land (${num(f['Open Land per 1,000 SF Bldg'])} SF of open land per 1,000 SF of building)`:''].filter(Boolean).join('; ')||'unknown'],
      ['Zoning (DCAD)',f['Zoning (DCAD)']],
-     ['Built',[f['Yr Built'],f['Remodel Yr']?`remodeled ${f['Remodel Yr']}`:''].filter(Boolean).join(', ')],['Leased (CoStar)',cs&&leased!=null&&leased!==''?`${leased}%${f['CoStar Available SF']?`, ${num(f['CoStar Available SF'])} SF available`:''}`:''],
+     ['Built',[f['Yr Built'],f['Remodel Yr']?`remodeled ${f['Remodel Yr']}`:''].filter(Boolean).join(', ')],['Leased (CoStar)',occ?`${leased}%${f['CoStar Available SF']?`, ${num(f['CoStar Available SF'])} SF available`:''}`:''],
      ['Class',cs?f['CoStar Class']:''],['DCAD condition',[f['DCAD Condition'],f['DCAD Quality']].filter(Boolean).join(' / ')]])}
    <h5>Owner</h5>${kv([['Owner',[f['Owner'],f['Owner 2']].filter(Boolean).join(' / '),1],['Mailing address',f['Owner Mailing Address'],1],['Held',f['Latest Deed']?`${f['Years Held']} years (since ${f['Latest Deed']}, latest DCAD deed or CoStar sale)`:''],
      ['Parcels this owner holds in Dallas County',f["Owner's Parcels in County"]],['Owner-occupied',f['Owner-occupied']],['True owner (CoStar)',cs?f['CoStar True Owner']:'',1],['Owner type',f['Owner Type']]])}
    <h5>Value trend (shown, not scored)</h5>${kv([['DCAD value',taxTxt(f)||money(f['DCAD Value']),1],['For sale (CoStar)',it.s.sale?`Yes${cs&&f['CoStar For Sale $/SF']?`, asking $${num(f['CoStar For Sale $/SF'])}/SF`:''}`:''],['Last sale (CoStar)',cs&&f['CoStar Last Sale Date']?`${f['CoStar Last Sale Date']}${f['CoStar Last Sale Price']?`, ${money(f['CoStar Last Sale Price'])}`:''}`:'']])}
-   ${as?`<h5>Area demand · ${esc(P.areas[ao.a].n)} (grade ${as.grade})</h5>${kv([['Within '+R.opts.radius+' mi',areaWhy(as),1],['Sales proof',salesWhy(as),1],['Practices within ½ mile of this building',f['Practices within 1/2 mi']]])}`:''}</dl>
-   <div class="pnear">${nearList('Medical condo projects within 1½ miles',ev.proj,'None nearby.')}${nearList('Condo sales within 1½ miles (CoStar)',ev.sales,'None in the CoStar export.')}${nearList('For sale within 1 mile (CoStar)',ev.list,'None marked for sale.')}${nearList('SBA suite purchases within 3 miles',ev.buys,'None found.')}${ev.cands.length?nearList('Other graded buildings within ½ mile',ev.cands,''):''}</div>
+   ${as?`<h5>Area demand · ${esc(P.areas[ao.a].n)} (grade ${as.grade})</h5>${kv([['Within '+R.opts.radius+' mi',areaWhy(as),1],['Sales proof',salesWhy(as),1],['Practices within ½ mile of this building',f['Practices within 1/2 mi']]])}`:''}</dl></details>
+   <details class="more pdet" open><summary>Nearby evidence</summary>
+   <div class="pnear">${nearList('Medical condo projects within 1½ miles',ev.proj,'None nearby.')}${nearList('Condo sales within 1½ miles (CoStar)',ev.sales,'None in the CoStar export.')}${nearList('For sale within 1 mile (CoStar)',ev.list,'None marked for sale.')}${nearList('SBA suite purchases within 3 miles',ev.buys,'None found.')}${ev.cands.length?nearList('Other graded buildings within ½ mile',ev.cands,''):''}</div></details>
    <details class="more pall"><summary>All details</summary><dl class="facts">${allFields(f)}</dl></details>
    <p class="note" style="margin-top:12px">${esc(NOTE.cand)}</p>`}
 function otherCard(it){const {esc}=H,l=it._l,f=it.f;
@@ -440,7 +533,8 @@ function brief(it){const {esc}=H,f=it.f,p=it._p,ao=areaOf(it),as=ao?stats[ao.a]:
   <div class="cols"><div>
    <h3>Why it grades ${it._g}</h3><div class="bars"><div><span>Owner likely to sell</span><i><b style="width:${Math.round(100*p.own)}%"></b></i><em>${Math.round(100*p.own)}</em></div><div><span>Building fit</span><i><b style="width:${Math.round(100*p.fit)}%;background:#AFA183"></b></i><em>${Math.round(100*p.fit)}</em></div></div>
    <div class="chips">${[it.s.sale?'Listed for sale':'',...(it.fl||[]),...String(f['Why']||'').split(' · ')].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div>
-   <h3>Building</h3><table>${row('Size',`${num(f['Bldg SF'])} SF`)}${row('Use',f['Use'])}${row('Stories',f['Stories'])}${row('Built',f['Yr Built'])}${row('Practices inside',f['Practice Locations in Bldg']||'none found')}${row('Parking',cs&&f['CoStar Parking Ratio']?f['CoStar Parking Ratio']+'/1,000 SF (CoStar)':f['Est. Parking/1,000 (land)']!=null&&f['Est. Parking/1,000 (land)']!==''?'about '+f['Est. Parking/1,000 (land)']+'/1,000 SF (DCAD land estimate)':'')}${row('Zoning',f['Zoning (DCAD)'])}${row('Leased (CoStar)',cs&&f['CoStar % Leased']!=null?f['CoStar % Leased']+'%':'')}${row('DCAD value',taxTxt(f)||money(f['DCAD Value']))}</table>
+   <h3>Building</h3><table>${row('Size',`${num(f['Bldg SF'])} SF`)}${row('Use',f['Use'])}${row('Stories',f['Stories'])}${row('Built',f['Yr Built'])}${row('Practices inside',f['Practice Locations in Bldg']||'none found')}${row('Parking',cs&&f['CoStar Parking Ratio']?f['CoStar Parking Ratio']+'/1,000 SF (CoStar)':f['Est. Parking/1,000 (land)']!=null&&f['Est. Parking/1,000 (land)']!==''?'about '+f['Est. Parking/1,000 (land)']+'/1,000 SF (DCAD land estimate)':'')}${row('Tier',f['Conversion Tier'])}${row('Zoning',f['Zoning (DCAD)'])}${row('Leased (CoStar)',cs&&f['CoStar % Leased']!=null?f['CoStar % Leased']+'%':'')}${row('DCAD value',taxTxt(f)||money(f['DCAD Value']))}</table>
+   ${(it.pr||[]).length?`<h3>Practices inside</h3><ul>${it.pr.slice(0,8).map(x=>`<li><b>${esc(x[0])}</b> · ${esc([x[2],plural(x[1],'provider'),x[4]?'':'hospital-employed'].filter(Boolean).join(' · '))}</li>`).join('')}</ul>`:''}
    <h3>Owner</h3><table>${row('Owner',[f['Owner'],f['Owner 2']].filter(Boolean).join(' / '))}${row('Mailing address',f['Owner Mailing Address'])}${row('Held',f['Latest Deed']?`${f['Years Held']} years (deed ${f['Latest Deed']})`:'')}${row('Parcels in county',f["Owner's Parcels in County"])}${row('Owner-occupied',f['Owner-occupied'])}${row('True owner (CoStar)',cs?f['CoStar True Owner']:'')}</table>
   </div><div>
    ${as?`<h3>Area demand · ${esc(P.areas[ao.a].n)} (grade ${as.grade})</h3><table>${row('Within '+R.opts.radius+' mi',areaWhy(as))}${row('Sales proof',salesWhy(as))}${row('Practices within ½ mi',f['Practices within 1/2 mi'])}</table>`:''}
@@ -461,21 +555,21 @@ function openSheet(){const {esc}=H;const s=$('#sheet');
    ${P.sheets.map(t=>`<div class="priv-tbl"><h3>${esc(t.title)}</h3><p class="sub">${esc(t.note)}</p><div class="tbl-wrap"><table class="ntbl"><thead><tr>${t.head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r=>`<tr>${r.map((v,i)=>`<td${typeof v==='number'?' class="n"':''}>${cell(t.head[i],v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`).join('')}`;
   s.hidden=false;$('#closeSheet').addEventListener('click',()=>{s.hidden=true})}
 function exportCSV(){const rows=P.layers.cand.filter(it=>note(it).s||note(it).n).sort((a,b)=>b._sc-a._sc);
-  const head=['Grade','Score','Status','Notes','Updated','Address','City','Use','Bldg SF','Owner','Owner Mailing Address','Area','Why'];
+  const head=['Grade','Score','Status','Notes','Updated','Address','City','Use','Tier','Bldg SF','Owner','Owner Mailing Address','Area','Why'];
   const q=v=>`"${String(v??'').replace(/"/g,'""')}"`;
   if(!rows.length){alert('Mark a building first (Shortlist, Contacted, In talks or Pass), then export.');return}
-  const csv=[head.join(',')].concat(rows.map(it=>{const n=note(it),s=STATUS.find(x=>x[0]===(n.s||'')),ao=areaOf(it);return [it._g,it._sc,s?s[1]:'',n.n,n.t,it.f['Address'],it.f['City'],it.f['Use'],it.f['Bldg SF'],it.f['Owner'],it.f['Owner Mailing Address'],ao?P.areas[ao.a].n:it.f['Nearest Hospital'],it.f['Why']].map(q).join(',')})).join('\n');
+  const csv=[head.join(',')].concat(rows.map(it=>{const n=note(it),s=STATUS.find(x=>x[0]===(n.s||'')),ao=areaOf(it);return [it._g,it._sc,s?s[1]:'',n.n,n.t,it.f['Address'],it.f['City'],it.f['Use'],it.f['Conversion Tier'],it.f['Bldg SF'],it.f['Owner'],it.f['Owner Mailing Address'],ao?P.areas[ao.a].n:it.f['Nearest Hospital'],it.f['Why']].map(q).join(',')})).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=`my-buildings-${new Date().toISOString().slice(0,10)}.csv`;a.click()}
 
 const CSS=`
 .deal-on .panel-inner>div:first-child,.deal-on #totals{display:none}
-.priv-box{display:flex;justify-content:space-between;align-items:center;border:1px solid #ff7a1a;border-radius:3px;padding:6px 10px;font-size:12px;color:var(--muted)}
+.priv-box{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--rule);border-radius:4px;padding:6px 10px;font-size:12px;color:var(--muted)}
 .priv-box b{font-family:var(--f-display);letter-spacing:.06em;text-transform:uppercase;font-size:11px;color:var(--ink)}
 .priv-box .back{font-size:12px}
 .psync{border:1px solid var(--rule);border-radius:3px;padding:8px}
 .psync input{font:inherit;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:3px 6px}
-.psteps{display:flex;gap:4px}.psteps button{all:unset;cursor:pointer;flex:1;text-align:center;font-size:12px;padding:5px 4px;border:1px solid var(--rule);border-radius:3px;color:var(--muted)}
-.psteps button.on{border-color:var(--ink);color:var(--ink);font-weight:600}.psteps button[disabled]{opacity:.4;cursor:default}
+.psteps{display:flex;gap:18px;border-bottom:1px solid var(--rule)}.psteps button{all:unset;cursor:pointer;font-size:13px;font-weight:500;padding:6px 0 8px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.psteps button:hover{color:var(--ink)}.psteps button.on{border-color:var(--gold);color:var(--ink)}.psteps button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .pctl{display:grid;gap:6px;font-size:12px;color:var(--muted)}
 .pctl>label{display:grid;grid-template-columns:96px 1fr 50px;gap:8px;align-items:center}.pctl b{color:var(--ink);font-family:var(--f-mono);font-weight:500;text-align:right}
 .pctl input[type=range]{width:100%}
@@ -504,10 +598,10 @@ const CSS=`
 .gbadge{display:inline-grid;place-content:center;width:20px;height:20px;border-radius:3px;color:#111;font-weight:700;font-family:var(--f-mono);font-size:12px}
 .prow .row-num{display:flex;align-items:center;gap:5px}.prow .row-num small{font-size:11px;color:var(--muted)}
 .prow .row-name{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.prow .row-name small{color:var(--muted);font-weight:400}
-.spill{font-style:normal;font-size:10.5px;border:1px solid;border-radius:9px;padding:0 6px}.spill.chg{border-color:#f59e0b;color:#f59e0b}
+.spill{font-style:normal;font-size:10.5px;border:1px solid;border-radius:9px;padding:0 6px}.spill.chg{border-color:var(--muted);color:var(--ink)}
 .pchip{display:inline-block;font-size:11px;line-height:1.3;border:1px solid var(--rule);border-radius:3px;padding:1px 5px;margin:2px 4px 0 0;color:var(--ink)}
 .row-meta .pchip{color:var(--muted)}
-.pflags{margin-top:8px}.pflag{display:inline-block;font-size:11.5px;font-weight:600;background:#f59e0b;color:#111;border-radius:3px;padding:1px 7px;margin:0 4px 0 0}
+.pflags{margin-top:8px}.pflag{display:inline-block;font-size:11.5px;font-weight:600;background:transparent;border:1px solid var(--muted);color:var(--ink);border-radius:3px;padding:1px 7px;margin:0 4px 0 0}
 .pnav{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted)}.pnav .back[disabled]{opacity:.35;cursor:default}
 .phead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-top:10px}.phead h2{margin:2px 0 0}
 .pscore{flex:none;border:3px solid;border-radius:50%;width:58px;height:58px;display:grid;place-content:center;text-align:center}
@@ -523,12 +617,33 @@ const CSS=`
 #p-note{display:block;width:100%;box-sizing:border-box;margin-top:6px;font:inherit;font-size:12.5px;color:var(--ink);background:var(--surface);border:1px solid var(--rule);border-radius:3px;padding:6px 8px;resize:vertical}
 .plinks{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .plink{all:unset;cursor:pointer;font-size:12px;color:var(--ink);border:1px solid var(--rule);border-radius:3px;padding:3px 8px}
-.plink.brief{background:#78A167;border-color:#78A167;color:#111;font-weight:600}
+.plink.brief{background:var(--gold);border-color:var(--gold);color:#0B1017;font-weight:600}
 .plink:hover,.pstat button:hover,.nrow:hover{border-color:var(--ink)}
 .pnear h5,.facts h5{margin-top:6px}
 .pnear h5{grid-column:1/-1;margin:14px 0 4px;padding:6px 0 4px;font-family:var(--f-display);font-weight:600;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--rule)}
 .nrow{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:12px 1fr auto;gap:8px;align-items:start;width:100%;padding:6px 4px;border-bottom:1px solid var(--rule);border-left:2px solid transparent}
 .nrow span b{display:block;font-size:12.5px;font-weight:600}.nrow span small{display:block;font-size:11.5px;color:var(--muted)}
 .nrow em{font-style:normal;font-size:11.5px;color:var(--muted);font-family:var(--f-mono)}.nrow .dot{margin-top:4px}
-.pall{margin-top:14px}`;
+.pall{margin-top:14px}
+.pkpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.pkpi div{background:var(--canvas);border:1px solid var(--rule);border-radius:4px;padding:8px 10px;min-width:0}
+.pkpi b{display:block;font-family:var(--f-mono);font-weight:500;font-size:17px;line-height:1.2;color:var(--ink);overflow-wrap:anywhere}
+.pkpi b.gold{color:var(--gold)}.pkpi b.unv,.unv{color:var(--muted);font-style:italic;font-weight:400}
+.pkpi span{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.eyebrow.gold,.ptier.gold{color:var(--gold)}
+.ptier{flex-basis:100%;font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.pintel{margin:14px 0 0}.pintel h5{margin:0 0 4px;font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.pintel div{display:flex;justify-content:space-between;gap:16px;padding:6px 0;border-bottom:1px solid var(--rule);font-size:12.5px}
+.pintel dt{color:var(--muted);flex:none}.pintel dd{margin:0;text-align:right;font-weight:500;overflow-wrap:anywhere}
+.pnext{margin-top:10px;background:var(--canvas);border:1px solid var(--rule);border-radius:4px;padding:8px 10px;font-size:12.5px}
+.pnext b{display:block;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);margin-bottom:2px}
+.prange{margin:6px 0 0}
+.ph5{margin:16px 0 4px;padding-bottom:4px;font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--rule)}
+.prx{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--rule)}
+.prx b{display:block;font-size:12.5px;font-weight:600}.prx small{display:block;font-size:11.5px;color:var(--muted)}
+.prx em{font-style:normal;font-size:11px;color:var(--muted);text-align:right;flex:none;max-width:42%}
+.pdet{margin-top:12px;border-top:1px solid var(--rule);padding-top:8px}
+.pnote{font-style:italic}
+.prow .row-num{font-size:14px}
+.priv-row select{max-width:100%}`;
 })();
